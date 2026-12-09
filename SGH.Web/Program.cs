@@ -16,7 +16,6 @@ using SGH.Web.Configuracion;
 using SGH.Web.Transversal;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.AgregarAlmacenSecretosPorAmbiente();
 
 builder.Services.AddInfraestructura(builder.Configuration);
 builder.Services.AddServiciosTransversalesWeb();
