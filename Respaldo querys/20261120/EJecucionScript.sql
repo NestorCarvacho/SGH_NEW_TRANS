@@ -1,6 +1,25 @@
+/*
+================================================================================
+  HOTELDB — un solo script para QA (instalación nueva, sin scripts previos)
+================================================================================
+  Generado: 2026-12-09
+  Código publicado: repositorio SGH_NEW_TRANS (transitorio QA)
+  Fuente de verdad desarrollo: NestorCarvacho/NewRest_PORT
+
+  Ejecutar en SSMS o sqlcmd contra la base HOTELDB de QA.
+  Orden: NewRest_PORT Docs/datos/hoteldb-scripts-orden-ejecucion.md
+================================================================================
+*/
 USE [HOTELDB];
 GO
 
+/* ----- Login + columnas Usuarios — Cuenta/Persistence/001_sp_login.sql ----- */
+/*
+    Login de SGH para el esquema HOTELDB contrastado en LocalDB.
+    Password y el historial se amplían a nvarchar(100), suficiente para BCrypt.
+    La aplicación compara los hashes del historial porque SQL Server no puede
+    verificar BCrypt; el límite histórico se toma de Listas.usrpasshist.
+*/
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -43,6 +62,7 @@ BEGIN
 END
 GO
 
+/* Envoltorio del legado USU_ValidaEstadoUsuario (@rut, @ret OUTPUT). */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_validar_estado
     @Rut varchar(20)
 AS
@@ -55,6 +75,11 @@ BEGIN
 END
 GO
 
+/* Envoltorio del legado USU_ObtieneCampamentosYPerfilesUsuario (@UsuarioRut).
+   Debe devolver, con estos nombres o equivalentes que Dapper ya mapea:
+   Id, PerfilId, PerfilNombre, CampamentoId, CampamentoNombre,
+   EmpresaMandanteId, EmpresaMandanteNombre, CampamentoPerfil, UsuarioId,
+   UsuarioNombre. Los dos últimos identifican la cuenta asociada al perfil elegido. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_obtener_campamentos_y_perfiles
     @Rut varchar(20)
 AS
@@ -64,16 +89,14 @@ BEGIN
 END
 GO
 
+/* Devuelve una fila activa para verificar la clave en la aplicación.
+   En RUT duplicados la fila con la fecha de creación más reciente es estable;
+   la selección final del usuario se toma de PerfilesUsuario en el segundo paso. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_obtener_para_login
     @Rut varchar(20),
     @LoginInterno int = 0
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Fila activa del usuario con hashes MD5/BCrypt y bloqueo para verificar credenciales.
-    --======================================================
     SET NOCOUNT ON;
     SELECT TOP (1)
         u.Id,
@@ -100,6 +123,8 @@ BEGIN
 END
 GO
 
+/* Actualiza las filas del RUT como lo hacía el procedimiento legado y añade el
+   nuevo BCrypt al historial. @HuellaMd5 conserva la comprobación histórica MD5. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_actualizar_password
     @Rut varchar(20),
     @PasswordHash varchar(200),
@@ -107,11 +132,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_actualizar_password
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Graba BCrypt en PasswordV2, historial y valida huella MD5 según Listas.usrpasshist.
-    --======================================================
     SET NOCOUNT ON;
     SET @Ret = -1;
     SET XACT_ABORT ON;
@@ -138,7 +158,7 @@ BEGIN
         FROM
         (
             SELECT TOP (@CantidadHistorico) Password
-            FROM dbo.HistoricoPassword WITH (NOLOCK)
+            FROM dbo.HistoricoPassword
             WHERE Rut = @Rut
             ORDER BY FechaCreacion DESC, Id DESC
         ) AS h
@@ -151,7 +171,7 @@ BEGIN
 
     DECLARE @UsuarioCreacion int;
     SELECT TOP (1) @UsuarioCreacion = Id
-    FROM dbo.Usuarios WITH (NOLOCK)
+    FROM dbo.Usuarios
     WHERE Rut = @Rut
     ORDER BY CASE WHEN IsActive = 1 THEN 0 ELSE 1 END, FechaCreacion DESC, Id DESC;
 
@@ -181,17 +201,15 @@ BEGIN
 END
 GO
 
+/* Migra las huellas MD5 vigentes a BCrypt sin aplicar la regla de historial. */
+/* Cambio administrativo por RUT. La aplicación debe generar el BCrypt antes
+   de llamar al procedimiento; nunca se recibe una contraseña en claro. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_cambiar_password_por_rut
     @Rut varchar(25),
     @PasswordHash varchar(200),
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Cambio administrativo por RUT; solo hash BCrypt generado en la aplicación.
-    --======================================================
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     SET @Ret = -1;
@@ -204,7 +222,7 @@ BEGIN
 
     DECLARE @UsuarioId int;
     SELECT TOP (1) @UsuarioId = Id
-    FROM dbo.Usuarios WITH (NOLOCK)
+    FROM dbo.Usuarios
     WHERE Rut = @Rut
       AND IsActive = 1
     ORDER BY FechaCreacion DESC, Id DESC;
@@ -243,11 +261,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_reemplazar_hash
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Migra huella MD5 vigente en Password a PasswordV2 cuando V2 está vacío.
-    --======================================================
     SET NOCOUNT ON;
     SET @Ret = -1;
     IF @PasswordHash IS NULL OR LEN(@PasswordHash) <> 60 OR @PasswordHash NOT LIKE '$2%'
@@ -266,16 +279,12 @@ BEGIN
 END
 GO
 
+/* Marca migración dual: copia BCrypt erróneo en Password a PasswordV2 sin tocar Password legado. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_retirar_md5
     @Rut varchar(20),
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Marca Md5Retirado; copia BCrypt desde Password a PasswordV2 sin alterar Password legado.
-    --======================================================
     SET NOCOUNT ON;
     SET @Ret = -1;
     UPDATE dbo.Usuarios
@@ -297,17 +306,13 @@ BEGIN
 END
 GO
 
+/* Los umbrales coinciden con ReglasCuenta: cinco intentos y treinta minutos. */
 CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_registrar_intento_fallido
     @Rut varchar(20),
     @Intentos int OUTPUT,
     @Bloqueada bit OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Registra intento fallido y bloqueo temporal según ReglasCuenta (umbrales en aplicación).
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @Ahora datetime = GETDATE();
@@ -345,11 +350,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_obtener_historial_contrasenas
     @Rut varchar(20)
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Devuelve las últimas contraseñas del historial según usrpasshist en Listas.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @Cantidad int;
@@ -372,11 +372,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_usuario_reiniciar_intentos
     @Rut varchar(20)
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Limpia intentos fallidos y bloqueo tras autenticación exitosa.
-    --======================================================
     SET NOCOUNT ON;
 
     UPDATE dbo.Usuarios
@@ -385,16 +380,12 @@ BEGIN
     WHERE Rut = @Rut;
 END
 GO
-GO
 
+/* ----- Menú — Navegacion/Persistence/001_sp_menu.sql ----- */
+/* Menú por perfil — join Menus + MenusPerfil (HOTELDB legado). */
 CREATE OR ALTER PROCEDURE dbo.he_sp_menu_obtener_por_perfil
     @PerfilId int
 AS
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Lista ítems de menú activos asignados al perfil (Menus + MenusPerfil).
-    --======================================================
 SET NOCOUNT ON;
 
 SELECT
@@ -410,7 +401,13 @@ INNER JOIN dbo.MenusPerfil mp ON mp.MenuId = m.Id
 WHERE mp.PerfilId = @PerfilId
   AND m.IsActive = 1
 ORDER BY m.Ubicacion, m.Orden, m.Nombre;
-GO
+
+/* ----- Censo — Censo/Persistence/001_sp_censo.sql ----- */
+/*
+    Censo. La búsqueda envuelve HAB_ObtieneCensos.
+    Módulo de la pantalla es @modulo (pabellón) y Piso es @piso (módulo físico).
+    El guardado envuelve CSO_GuardaCenso y conserva resultado y mensaje de cada fila.
+*/
 
 CREATE OR ALTER PROCEDURE dbo.he_sp_censo_buscar
     @EmpresaMandanteId int,
@@ -422,11 +419,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_buscar
     @Turno varchar(10)
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-19
-    --  description: Obtiene los censos de un campamento, con opción de filtrar por módulo, piso y habitación.
-    --======================================================
     SET NOCOUNT ON;
 
     IF @CampamentoId <= 0
@@ -477,11 +469,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_buscar_por_usuario
     @UsuarioId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-19
-    --  description: Obtiene los censos de un usuario en un campamento específico.
-    --======================================================
     SET NOCOUNT ON;
 
     EXEC dbo.CSO_ObtieneCensoByUser
@@ -496,30 +483,25 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_listar_catalogo
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-23
-    --  description: Catálogo censo con tipos de instalación y habitaciones QR (capacidad).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT p.Id, p.Nombre AS Etiqueta, 0 AS PadreId
-    FROM dbo.Pabellones AS p WITH (NOLOCK)
+    FROM dbo.Pabellones AS p
     WHERE p.IsActive = 1
       AND p.CampamentoId = @CampamentoId
     ORDER BY p.Nombre;
 
     SELECT m.Id, m.Nombre AS Etiqueta, m.PabellonId AS PadreId
-    FROM dbo.Modulos AS m WITH (NOLOCK)
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Modulos AS m
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE m.IsActive = 1
       AND p.CampamentoId = @CampamentoId
     ORDER BY m.Nombre;
 
     SELECT h.Id, h.Nombre AS Etiqueta, h.ModuloId AS PadreId
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Habitaciones AS h
+    INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE h.IsActive = 1
       AND p.CampamentoId = @CampamentoId
     ORDER BY h.Nombre;
@@ -542,9 +524,9 @@ BEGIN
             FROM dbo.Camas AS c WITH (NOLOCK)
             WHERE c.HabitacionId = h.Id AND c.IsActive = 1 AND c.Habilitada = 1
         ), CASE WHEN ISNULL(h.CantidadCamas, 0) > 0 THEN h.CantidadCamas ELSE 0 END) AS Capacidad
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Habitaciones AS h
+    INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE h.IsActive = 1
       AND p.CampamentoId = @CampamentoId
     ORDER BY h.Nombre;
@@ -556,11 +538,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_obtener_habitacion_qr
     @HabitacionId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-23
-    --  description: Detalle de habitación para censo QR (módulo, piso, capacidad).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -573,9 +550,9 @@ BEGIN
             FROM dbo.Camas AS c WITH (NOLOCK)
             WHERE c.HabitacionId = h.Id AND c.IsActive = 1 AND c.Habilitada = 1
         ), CASE WHEN ISNULL(h.CantidadCamas, 0) > 0 THEN h.CantidadCamas ELSE 0 END) AS Capacidad
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Habitaciones AS h
+    INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE h.Id = @HabitacionId
       AND h.IsActive = 1
       AND p.CampamentoId = @CampamentoId;
@@ -589,11 +566,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_filtro_pertenece
     @HabitacionId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-19
-    --  description: Verifica si pabellón, piso (módulo) u habitación del filtro pertenecen al campamento.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @pertenece bit = 1;
@@ -603,7 +575,7 @@ BEGIN
 
     IF @ModuloId > 0 AND NOT EXISTS (
         SELECT 1
-        FROM dbo.Pabellones WITH (NOLOCK)
+        FROM dbo.Pabellones
         WHERE Id = @ModuloId
           AND CampamentoId = @CampamentoId
           AND IsActive = 1)
@@ -611,8 +583,8 @@ BEGIN
 
     IF @PisoId > 0 AND NOT EXISTS (
         SELECT 1
-        FROM dbo.Modulos AS m WITH (NOLOCK)
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        FROM dbo.Modulos AS m
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE m.Id = @PisoId
           AND p.CampamentoId = @CampamentoId
           AND m.IsActive = 1)
@@ -620,9 +592,9 @@ BEGIN
 
     IF @HabitacionId > 0 AND NOT EXISTS (
         SELECT 1
-        FROM dbo.Habitaciones AS h WITH (NOLOCK)
-        INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        FROM dbo.Habitaciones AS h
+        INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE h.Id = @HabitacionId
           AND p.CampamentoId = @CampamentoId
           AND h.IsActive = 1)
@@ -642,18 +614,13 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_censo_guardar
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-19
-    --  description: Persiste camas ocupadas de una fila de censo vía CSO_GuardaCenso; valida habitación en campamento.
-    --======================================================
     SET NOCOUNT ON;
 
     IF NOT EXISTS (
         SELECT 1
-        FROM dbo.Habitaciones AS h WITH (NOLOCK)
-        INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        FROM dbo.Habitaciones AS h
+        INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE h.Id = @HabitacionId
           AND p.CampamentoId = @CampamentoId
           AND h.IsActive = 1)
@@ -673,101 +640,14 @@ BEGIN
         @ret = @ret OUTPUT;
 END
 GO
-GO
 
-SET NOCOUNT ON;
-GO
-
-CREATE OR ALTER PROCEDURE dbo.he_sp_censo_listar_catalogo
-    @CampamentoId int
-AS
-BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-23
-    --  description: Catálogo censo con tipos de instalación y habitaciones QR (capacidad).
-    --======================================================
-    SET NOCOUNT ON;
-
-    SELECT p.Id, p.Nombre AS Etiqueta, 0 AS PadreId
-    FROM dbo.Pabellones AS p WITH (NOLOCK)
-    WHERE p.IsActive = 1
-      AND p.CampamentoId = @CampamentoId
-    ORDER BY p.Nombre;
-
-    SELECT m.Id, m.Nombre AS Etiqueta, m.PabellonId AS PadreId
-    FROM dbo.Modulos AS m WITH (NOLOCK)
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
-    WHERE m.IsActive = 1
-      AND p.CampamentoId = @CampamentoId
-    ORDER BY m.Nombre;
-
-    SELECT h.Id, h.Nombre AS Etiqueta, h.ModuloId AS PadreId
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
-    WHERE h.IsActive = 1
-      AND p.CampamentoId = @CampamentoId
-    ORDER BY h.Nombre;
-
-    SELECT t.Id, t.Nombre AS Etiqueta, 0 AS PadreId
-    FROM dbo.TiposInstalacion AS t WITH (NOLOCK)
-    WHERE t.IsActive = 1
-      AND (t.EmpresaMandanteId IS NULL OR EXISTS (
-          SELECT 1 FROM dbo.Campamentos AS c
-          WHERE c.Id = @CampamentoId AND c.EmpresaMandanteId = t.EmpresaMandanteId))
-    ORDER BY t.Nombre;
-
-    SELECT
-        h.Id,
-        h.Nombre AS Etiqueta,
-        h.ModuloId AS PadreId,
-        ISNULL(h.TipoInstalacionId, 0) AS TipoInstalacionId,
-        ISNULL((
-            SELECT COUNT(*)
-            FROM dbo.Camas AS c WITH (NOLOCK)
-            WHERE c.HabitacionId = h.Id AND c.IsActive = 1 AND c.Habilitada = 1
-        ), CASE WHEN ISNULL(h.CantidadCamas, 0) > 0 THEN h.CantidadCamas ELSE 0 END) AS Capacidad
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
-    WHERE h.IsActive = 1
-      AND p.CampamentoId = @CampamentoId
-    ORDER BY h.Nombre;
-END
-GO
-
-CREATE OR ALTER PROCEDURE dbo.he_sp_censo_obtener_habitacion_qr
-    @CampamentoId int,
-    @HabitacionId int
-AS
-BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-23
-    --  description: Detalle de habitación para censo QR (módulo, piso, capacidad).
-    --======================================================
-    SET NOCOUNT ON;
-
-    SELECT
-        h.Id AS HabitacionId,
-        h.Nombre AS Habitacion,
-        p.Nombre AS Modulo,
-        m.Nombre AS Piso,
-        ISNULL((
-            SELECT COUNT(*)
-            FROM dbo.Camas AS c WITH (NOLOCK)
-            WHERE c.HabitacionId = h.Id AND c.IsActive = 1 AND c.Habilitada = 1
-        ), CASE WHEN ISNULL(h.CantidadCamas, 0) > 0 THEN h.CantidadCamas ELSE 0 END) AS Capacidad
-    FROM dbo.Habitaciones AS h WITH (NOLOCK)
-    INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
-    WHERE h.Id = @HabitacionId
-      AND h.IsActive = 1
-      AND p.CampamentoId = @CampamentoId;
-END
-GO
-GO
+/* ----- Reserva (base) — Reserva/Persistence/001_sp_reserva.sql ----- */
+/*
+    Reserva. La búsqueda y el alta reproducen el repositorio legado:
+    el listado era LINQ y el alta grababa estado P, origen R, tablas 6, 5 y 10.
+    Check-in y check-out envuelven RES_RealizaCheckX (operación I u O).
+    Los nombres de columna salen del modelo EF del legado. Si HOTELDB difiere, se ajusta este script.
+*/
 
 CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_buscar
     @CampamentoId int,
@@ -789,11 +669,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_buscar
     @MaxFilas int = 5000
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Listado de reservas con filtros; rango 30 días y TOP @MaxFilas por defecto.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @DesdeEfectivo date = @FechaReservaDesde;
@@ -803,7 +678,7 @@ BEGIN
        AND @FechaLlegada IS NULL AND @FechaSalida IS NULL AND @CheckIn IS NULL AND @CheckOut IS NULL
     BEGIN
         SET @HastaEfectivo = CAST(GETDATE() AS date);
-        SET @DesdeEfectivo = DATEADD(day, -7, @HastaEfectivo);
+        SET @DesdeEfectivo = DATEADD(day, -30, @HastaEfectivo);
     END
 
     SELECT TOP (@MaxFilas)
@@ -872,11 +747,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_listar_catalogo
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Catálogos para formulario: áreas, estados, pasajeros, habitaciones y turnos.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT a.Id, e.Nombre + ' - ' + a.Nombre AS Etiqueta
@@ -928,11 +798,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_crear
     @Id int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta de reserva manual (origen R, estado P) con tablas legado 5, 6 y 10.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @TipoTurno varchar(20);
@@ -1010,11 +875,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_esta_en_campamento
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Indica si la reserva pertenece al campamento de sesión.
-    --======================================================
     SET NOCOUNT ON;
     SELECT CAST(CASE WHEN EXISTS (
         SELECT 1
@@ -1042,11 +902,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_actualizar
     @UsuarioId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Edición de reserva; valida turno, área, fechas y cupo en habitación.
-    --======================================================
     SET NOCOUNT ON;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Reservas WITH (NOLOCK) WHERE Id = @ReservaId AND CampamentoId = @CampamentoId)
@@ -1103,11 +958,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_registrar_movimiento
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Check-in u out vía RES_RealizaCheckX; en out invoca he_sp_reserva_finalizar_checkout.
-    --======================================================
     SET NOCOUNT ON;
 
     IF NOT EXISTS (
@@ -1131,8 +981,8 @@ BEGIN
         EXEC dbo.he_sp_reserva_finalizar_checkout @ReservaId = @ReservaId, @UsuarioId = @UsuarioId;
 END
 GO
-GO
 
+/* ----- Reserva anular — Reserva/Persistence/003_sp_reserva_anular.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_anular
     @ReservaId int,
     @EmpresaMandanteId int,
@@ -1153,7 +1003,7 @@ BEGIN
         THROW 51020, 'La reserva no corresponde al campamento.', 1;
 
     IF EXISTS (
-        SELECT 1 FROM dbo.Reservas WITH (NOLOCK)
+        SELECT 1 FROM dbo.Reservas
         WHERE Id = @ReservaId AND Estado IN ('N', 'F'))
         THROW 51025, 'La reserva ya está anulada o finalizada.', 1;
 
@@ -1164,8 +1014,12 @@ BEGIN
     WHERE Id = @ReservaId AND CampamentoId = @CampamentoId;
 END
 GO
-GO
 
+/* ----- Reserva reversar movimiento — Reserva/Persistence/004_sp_reserva_reversar_movimiento.sql ----- */
+/*
+    Anula el último movimiento operativo: si hay check-out lo quita (vuelve a check-in);
+    si solo hay check-in, lo quita (vuelve a asignada sin ingreso).
+*/
 CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_reversar_movimiento
     @ReservaId int,
     @CampamentoId int,
@@ -1193,7 +1047,7 @@ BEGIN
     DECLARE @CheckOut datetime;
 
     SELECT @Estado = Estado, @CheckIn = CheckIn, @CheckOut = CheckOut
-    FROM dbo.Reservas WITH (NOLOCK)
+    FROM dbo.Reservas
     WHERE Id = @ReservaId;
 
     IF @Estado <> 'A'
@@ -1225,7 +1079,12 @@ BEGIN
     RAISERROR('La reserva no tiene check-in ni check-out para anular.', 16, 1);
 END
 GO
-GO
+
+/* ----- Habitación DDL CU-HAB — Habitacion/Persistence/002_hotldb_cu_hab_extension.sql ----- */
+/*
+  CU-HAB-01 — Extensión HOTELDB: Baños, Camas y columnas en Habitaciones.
+  Ejecutar una vez en HOTELDB (idempotente donde aplica).
+*/
 
 IF OBJECT_ID(N'dbo.Banos', N'U') IS NULL
 BEGIN
@@ -1270,23 +1129,9 @@ BEGIN
         CONSTRAINT FK_Camas_Habitacion FOREIGN KEY (HabitacionId) REFERENCES dbo.Habitaciones (Id)
     );
 
-    IF NOT EXISTS (
-        SELECT 1
-        FROM sys.indexes i
-        INNER JOIN sys.tables t
-            ON i.object_id = t.object_id
-        INNER JOIN sys.schemas s
-            ON t.schema_id = s.schema_id
-        WHERE i.name = N'UX_Camas_Habitacion_Codigo'
-          AND t.name = N'Camas'
-          AND s.name = N'dbo'
-    )
-    BEGIN
-        CREATE UNIQUE NONCLUSTERED INDEX UX_Camas_Habitacion_Codigo
-            ON dbo.Camas (HabitacionId, CodigoCama)
-            WHERE IsActive = 1;
-    END;
-    
+    CREATE UNIQUE NONCLUSTERED INDEX UX_Camas_Habitacion_Codigo
+        ON dbo.Camas (HabitacionId, CodigoCama)
+        WHERE IsActive = 1;
 END
 GO
 
@@ -1314,6 +1159,7 @@ IF COL_LENGTH(N'dbo.Habitaciones', N'TiempoHigienizacionMin') IS NULL
     ALTER TABLE dbo.Habitaciones ADD TiempoHigienizacionMin int NULL;
 GO
 
+/* Backfill: una cama por cada unidad de CantidadCamas (solo si no hay camas aún). */
 IF OBJECT_ID(N'dbo.Camas', N'U') IS NOT NULL
 BEGIN
     ;WITH n AS (
@@ -1334,6 +1180,7 @@ BEGIN
 END
 GO
 
+/* Sincronizar flags desde columnas legado cuando están vacías */
 UPDATE h
 SET PermiteUsoPorTurnos = CASE WHEN ISNULL(h.MinutosMin, 0) > 0 OR ISNULL(h.MinutosMax, 0) > 0 THEN 1 ELSE 0 END,
     PermiteUsoExclusivo = CASE WHEN ISNULL(h.PersonasCantidadMax, 0) >= ISNULL(h.CantidadCamas, 1) AND h.CantidadCamas > 0 THEN 1 ELSE 0 END,
@@ -1342,7 +1189,9 @@ FROM dbo.Habitaciones AS h
 WHERE h.PermiteUsoPorTurnos = 0
   AND (ISNULL(h.MinutosMin, 0) > 0 OR ISNULL(h.MinutosMax, 0) > 0);
 GO
-GO
+
+/* ----- Baño/cama SP — Habitacion/Persistence/003_sp_bano_cama.sql ----- */
+/* Baños y camas — CRUD CU-HAB-01 */
 
 CREATE OR ALTER PROCEDURE dbo.he_sp_bano_listar
     @CampamentoId int,
@@ -1350,11 +1199,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_bano_listar
     @BanoId int = 0
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Lista baños del campamento y cantidad de habitaciones vinculadas.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -1379,11 +1223,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_bano_habitaciones_activas_por_bano
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Habitaciones activas asociadas a un baño en el campamento.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -1412,11 +1251,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_bano_guardar
     @Mensaje nvarchar(500) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta y edición de baño; aplica RN-01 inactivación y RN-02 compatibilidad de genero.
-    --======================================================
     SET NOCOUNT ON;
     SET @Mensaje = NULL;
     SET @IdResultado = 0;
@@ -1462,6 +1296,7 @@ BEGIN
             RETURN;
         END
 
+        /* RN-02 al cambiar sexo: habitaciones vinculadas deben ser compatibles */
         IF EXISTS (
             SELECT 1
             FROM dbo.Habitaciones AS h WITH (NOLOCK)
@@ -1498,11 +1333,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_cama_listar_por_habitacion
     @SoloActivas int = 1
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Camas de una habitación con tipo e inventario (CU-HAB-02).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -1536,11 +1366,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_cama_guardar
     @Mensaje nvarchar(500) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta y edición de cama; actualiza conteos en Habitaciones.
-    --======================================================
     SET NOCOUNT ON;
     SET @Mensaje = NULL;
     SET @IdResultado = 0;
@@ -1559,7 +1384,7 @@ BEGIN
     BEGIN
         DECLARE @HabitacionRegistrada int;
         SELECT @HabitacionRegistrada = c.HabitacionId
-        FROM dbo.Camas AS c WITH (NOLOCK)
+        FROM dbo.Camas AS c
         WHERE c.Id = @Id;
 
         IF @HabitacionRegistrada IS NULL
@@ -1590,7 +1415,7 @@ BEGIN
             IsActive = @IsActive,
             FechaActualizacion = SYSUTCDATETIME(),
             UsuarioActualizacionId = @UsuarioId
-        FROM dbo.Camas AS c WITH (NOLOCK)
+        FROM dbo.Camas AS c
         WHERE c.Id = @Id AND c.HabitacionId = @HabitacionId;
 
         IF @@ROWCOUNT = 0
@@ -1606,7 +1431,7 @@ BEGIN
     SELECT @fisicas = COUNT(*) FROM dbo.Camas WHERE HabitacionId = @HabitacionId AND IsActive = 1;
     SELECT @operativas = COUNT(*) FROM dbo.Camas WHERE HabitacionId = @HabitacionId AND IsActive = 1 AND Habilitada = 1;
 
-    UPDATE dbo.Habitaciones WITH (NOLOCK)
+    UPDATE dbo.Habitaciones
     SET CantidadCamas = CASE WHEN @fisicas > 0 THEN @fisicas ELSE CantidadCamas END
     WHERE Id = @HabitacionId;
 END
@@ -1619,20 +1444,15 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_sincronizar_camas
     @UsuarioId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Crea o ajusta filas en Camas según CantidadCamas de la habitación.
-    --======================================================
     SET NOCOUNT ON;
 
     IF @CantidadObjetivo < 1
         THROW 51080, 'La habitación debe tener al menos 1 cama.', 1;
 
     IF NOT EXISTS (
-        SELECT 1 FROM dbo.Habitaciones AS h WITH (NOLOCK)
-        INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        SELECT 1 FROM dbo.Habitaciones AS h
+        INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE h.Id = @HabitacionId AND p.CampamentoId = @CampamentoId)
         THROW 51081, 'La habitación no pertenece al campamento.', 1;
 
@@ -1652,8 +1472,12 @@ BEGIN
     UPDATE dbo.Habitaciones SET CantidadCamas = @CantidadObjetivo WHERE Id = @HabitacionId;
 END
 GO
-GO
 
+/* ----- Tipo cama DDL — Habitacion/Persistence/005_hotldb_tipo_cama_inventario.sql ----- */
+/*
+    CU-HAB-02 — TipoCama (catálogo por campamento) e inventario en dbo.Camas.
+    Ejecutar después de 002_hotldb_cu_hab_extension.sql y 003_sp_bano_cama.sql.
+*/
 IF OBJECT_ID(N'dbo.TipoCama', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.TipoCama
@@ -1674,23 +1498,9 @@ BEGIN
         CONSTRAINT CK_TipoCama_LargoPos CHECK (LargoCm > 0)
     );
 
-    IF NOT EXISTS (
-        SELECT 1
-        FROM sys.indexes i
-        INNER JOIN sys.tables t
-            ON i.object_id = t.object_id
-        INNER JOIN sys.schemas s
-            ON t.schema_id = s.schema_id
-        WHERE i.name = N'UX_TipoCama_Campamento_Nombre'
-          AND t.name = N'TipoCama'
-          AND s.name = N'dbo'
-    )
-    BEGIN
-        CREATE UNIQUE NONCLUSTERED INDEX UX_TipoCama_Campamento_Nombre
-            ON dbo.TipoCama (CampamentoId, Nombre)
-            WHERE IsActive = 1;
-    END;
-
+    CREATE UNIQUE NONCLUSTERED INDEX UX_TipoCama_Campamento_Nombre
+        ON dbo.TipoCama (CampamentoId, Nombre)
+        WHERE IsActive = 1;
 END
 GO
 
@@ -1721,7 +1531,9 @@ GO
 IF COL_LENGTH(N'dbo.Camas', N'RopaCamaObservacion') IS NULL
     ALTER TABLE dbo.Camas ADD RopaCamaObservacion nvarchar(500) NULL;
 GO
-GO
+
+/* ----- Tipo cama SP — Habitacion/Persistence/006_sp_tipo_cama_inventario.sql ----- */
+/* CU-HAB-02 — TipoCama y camas con inventario */
 
 CREATE OR ALTER PROCEDURE dbo.he_sp_tipo_cama_listar
     @CampamentoId int,
@@ -1729,11 +1541,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_tipo_cama_listar
     @TipoCamaId int = 0
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-24
-    --  description: Catálogo de tipos de cama por campamento.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -1765,11 +1572,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_tipo_cama_guardar
     @Mensaje nvarchar(500) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta y edición de tipo de cama.
-    --======================================================
     SET NOCOUNT ON;
     SET @Mensaje = NULL;
     SET @IdResultado = 0;
@@ -1836,11 +1638,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_cama_listar_por_habitacion
     @SoloActivas int = 1
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Camas de una habitación con tipo e inventario (CU-HAB-02).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -1888,19 +1685,14 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_cama_guardar
     @Mensaje nvarchar(500) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta y edición de cama; actualiza conteos en Habitaciones.
-    --======================================================
     SET NOCOUNT ON;
     SET @Mensaje = NULL;
     SET @IdResultado = 0;
 
     IF NOT EXISTS (
-        SELECT 1 FROM dbo.Habitaciones AS h WITH (NOLOCK)
-        INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        SELECT 1 FROM dbo.Habitaciones AS h
+        INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE h.Id = @HabitacionId AND p.CampamentoId = @CampamentoId)
     BEGIN
         SET @Mensaje = N'La habitación no pertenece al campamento.';
@@ -1908,7 +1700,7 @@ BEGIN
     END
 
     IF @TipoCamaId IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM dbo.TipoCama WITH (NOLOCK)
+        SELECT 1 FROM dbo.TipoCama
         WHERE Id = @TipoCamaId AND CampamentoId = @CampamentoId AND IsActive = 1)
     BEGIN
         SET @Mensaje = N'El tipo de cama no es válido para el campamento.';
@@ -1919,7 +1711,7 @@ BEGIN
     BEGIN
         DECLARE @HabitacionRegistrada int;
         SELECT @HabitacionRegistrada = c.HabitacionId
-        FROM dbo.Camas AS c WITH (NOLOCK)
+        FROM dbo.Camas AS c
         WHERE c.Id = @Id;
 
         IF @HabitacionRegistrada IS NULL
@@ -1961,7 +1753,7 @@ BEGIN
             RopaCamaObservacion = @RopaCamaObservacion,
             FechaActualizacion = SYSUTCDATETIME(),
             UsuarioActualizacionId = @UsuarioId
-        FROM dbo.Camas AS c WITH (NOLOCK)
+        FROM dbo.Camas AS c
         WHERE c.Id = @Id AND c.HabitacionId = @HabitacionId;
 
         IF @@ROWCOUNT = 0
@@ -1977,32 +1769,28 @@ BEGIN
     SELECT @fisicas = COUNT(*) FROM dbo.Camas WHERE HabitacionId = @HabitacionId AND IsActive = 1;
     SELECT @operativas = COUNT(*) FROM dbo.Camas WHERE HabitacionId = @HabitacionId AND IsActive = 1 AND Habilitada = 1;
 
-    UPDATE dbo.Habitaciones WITH (NOLOCK)
+    UPDATE dbo.Habitaciones
     SET CantidadCamas = CASE WHEN @fisicas > 0 THEN @fisicas ELSE CantidadCamas END
     WHERE Id = @HabitacionId;
 END
 GO
 
+/* Octavo result set: tipos de cama activos (requiere dbo.TipoCama). */
 CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_catalogo
     @CampamentoId int,
     @MineraId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-24
-    --  description: Catálogos escritorio habitaciones (incluye tipos de cama).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT p.Id, p.Nombre AS Etiqueta, 0 AS PadreId
-FROM dbo.Pabellones AS p WITH (NOLOCK)    
+    FROM dbo.Pabellones AS p
     WHERE p.IsActive = 1 AND p.CampamentoId = @CampamentoId
     ORDER BY p.Nombre;
 
     SELECT m.Id, m.Nombre AS Etiqueta, m.PabellonId AS PadreId
-    FROM dbo.Modulos AS m WITH (NOLOCK)
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Modulos AS m
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE m.IsActive = 1 AND p.CampamentoId = @CampamentoId
     ORDER BY m.Nombre;
 
@@ -2042,18 +1830,14 @@ FROM dbo.Pabellones AS p WITH (NOLOCK)
         ORDER BY tc.Nombre;
 END
 GO
-GO
 
+/* ----- Resolver habitación por nombre — Habitacion/Persistence/007_sp_habitacion_resolver_nombre.sql ----- */
+/* Resolver habitación por nombre/código en el campamento (carga masiva de camas). */
 CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_id_por_nombre
     @CampamentoId int,
     @Nombre       nvarchar(100)
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Obtiene Id de habitación por nombre en el campamento (carga masiva).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT TOP (1) h.Id
@@ -2064,7 +1848,9 @@ BEGIN
       AND LTRIM(RTRIM(h.Nombre)) = LTRIM(RTRIM(@Nombre));
 END
 GO
-GO
+
+/* ----- Habitación CRUD — Habitacion/Persistence/001_sp_habitacion.sql ----- */
+/* Habitaciones — CRUD CU-HAB: legado HAB_* si está sano; si no (p. ej. files.HabitacionFiles), guardado nativo. */
 
 CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_listar
     @EmpresaMandanteId int,
@@ -2078,11 +1864,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_listar
     @HabitacionId int = 0
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Listado de habitaciones con baño y flags de uso CU-HAB.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -2124,11 +1905,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_obtener
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Detalle de habitación para edición.
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT
@@ -2166,21 +1942,16 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_catalogo
     @MineraId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-24
-    --  description: Catálogos escritorio habitaciones (incluye tipos de cama).
-    --======================================================
     SET NOCOUNT ON;
 
     SELECT p.Id, p.Nombre AS Etiqueta, 0 AS PadreId
-    FROM dbo.Pabellones AS p WITH (NOLOCK)
+    FROM dbo.Pabellones AS p
     WHERE p.IsActive = 1 AND p.CampamentoId = @CampamentoId
     ORDER BY p.Nombre;
 
     SELECT m.Id, m.Nombre AS Etiqueta, m.PabellonId AS PadreId
-    FROM dbo.Modulos AS m WITH (NOLOCK)
-    INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+    FROM dbo.Modulos AS m
+    INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
     WHERE m.IsActive = 1 AND p.CampamentoId = @CampamentoId
     ORDER BY m.Nombre;
 
@@ -2249,19 +2020,14 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_habitacion_guardar
     @Mensaje nvarchar(500) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta y edición de habitación; legado HAB_* o guardado nativo.
-    --======================================================
     SET NOCOUNT ON;
     SET @Mensaje = NULL;
     SET @IdResultado = 0;
 
     IF @ModuloId > 0 AND NOT EXISTS (
         SELECT 1
-        FROM dbo.Modulos AS m WITH (NOLOCK)
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        FROM dbo.Modulos AS m
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE m.Id = @ModuloId AND p.CampamentoId = @CampamentoId)
     BEGIN
         SET @Mensaje = N'El módulo no pertenece al campamento de la sesión.';
@@ -2271,7 +2037,7 @@ BEGIN
     IF @BanoId IS NOT NULL AND @BanoId > 0
     BEGIN
         IF NOT EXISTS (
-            SELECT 1 FROM dbo.Banos WITH (NOLOCK)
+            SELECT 1 FROM dbo.Banos
             WHERE Id = @BanoId AND CampamentoId = @CampamentoId
               AND (IsActive = 1 OR Estado = N'ACTIVO'))
         BEGIN
@@ -2279,7 +2045,7 @@ BEGIN
             RETURN;
         END
         IF EXISTS (
-            SELECT 1 FROM dbo.Banos AS b WITH (NOLOCK)
+            SELECT 1 FROM dbo.Banos AS b
             WHERE b.Id = @BanoId
               AND NOT (
                     b.TipoSexo IN ('MIXTO', 'M', 'F')
@@ -2293,9 +2059,9 @@ BEGIN
     END
 
     IF @ModuloId > 0 AND @Id > 0 AND EXISTS (
-        SELECT 1 FROM dbo.Habitaciones AS h WITH (NOLOCK)
-        INNER JOIN dbo.Modulos AS m WITH (NOLOCK) ON m.Id = h.ModuloId
-        INNER JOIN dbo.Pabellones AS p WITH (NOLOCK) ON p.Id = m.PabellonId
+        SELECT 1 FROM dbo.Habitaciones AS h
+        INNER JOIN dbo.Modulos AS m ON m.Id = h.ModuloId
+        INNER JOIN dbo.Pabellones AS p ON p.Id = m.PabellonId
         WHERE h.Id = @Id AND p.CampamentoId <> @CampamentoId)
     BEGIN
         SET @Mensaje = N'La habitación no pertenece al campamento de la sesión.';
@@ -2324,6 +2090,7 @@ BEGIN
         RETURN;
     END
 
+    /* HAB_ValidaHabitacion (as-is HOTELDB): no permite quitar reservable con reservas activas. */
     IF @Id > 0
        AND @IsReservable = 0
        AND EXISTS (
@@ -2338,6 +2105,7 @@ BEGIN
         RETURN;
     END
 
+    /* HAB_GuardaHabitacion legado solo hace UPDATE (Id > 0); el alta va por INSERT nativo CU-HAB. */
     DECLARE @UsarNativo bit = 1;
     DECLARE @GuardadoLegado bit = 0;
     DECLARE @ret int;
@@ -2444,6 +2212,7 @@ BEGIN
     BEGIN
         SET @UsarNativo = 1;
 
+        /* HOTELDB (HAB_GuardaHabitacion + muestra): SexoTabla=11, Sexo varchar(1); EstadoTabla=8, Estado varchar(2). */
         DECLARE @EstadoTabla int = 8;
         DECLARE @SexoTabla int = 11;
         DECLARE @SexoLista varchar(1);
@@ -2602,15 +2371,16 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Banos isactive (datos) — Habitacion/Persistence/004_banos_isactive_estado.sql ----- */
+/* Alinea IsActive con Estado en filas ya guardadas con estado ACTIVO e IsActive=0 */
 UPDATE dbo.Banos
 SET IsActive = 1
 WHERE Estado = N'ACTIVO'
   AND IsActive = 0;
 GO
-GO
 
+/* ----- Solicitud base — Solicitud/Persistence/001_sp_solicitud.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_buscar
     @EmpresaMandanteId int,
     @CampamentoId int,
@@ -2623,11 +2393,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_buscar
     @MaxFilas int = 5000
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Listado de solicitudes con rango 30 días y TOP @MaxFilas por defecto.
-    --======================================================
     SET NOCOUNT ON;
 
     IF @Desde IS NULL AND @Hasta IS NULL
@@ -2656,11 +2421,7 @@ BEGIN
            s.FechaCheckOut,
            s.TurnoId,
            s.ConSistemaTurno,
-           (SELECT TOP (1) r.Id 
-           FROM dbo.Reservas AS r WITH (NOLOCK)
-           WHERE r.SolicitudAlojamientoId = s.Id 
-           ORDER BY r.Id) 
-           AS PrimeraReservaGeneradaId
+           (SELECT TOP (1) r.Id FROM dbo.Reservas AS r WHERE r.SolicitudAlojamientoId = s.Id ORDER BY r.Id) AS PrimeraReservaGeneradaId
     FROM dbo.SolicitudesAlojamiento AS s WITH (NOLOCK)
     INNER JOIN dbo.AreasEmpresa AS a WITH (NOLOCK) ON a.Id = s.AreaEmpresaSolicitanteId
     INNER JOIN dbo.Empresas AS e WITH (NOLOCK) ON e.Id = a.EmpresaId
@@ -2683,15 +2444,10 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_obtener_primera_reserva
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Id de la primera reserva generada para una solicitud.
-    --======================================================
     SET NOCOUNT ON;
     SELECT TOP (1) r.Id
-    FROM dbo.Reservas r WITH (NOLOCK)
-    INNER JOIN dbo.SolicitudesAlojamiento s WITH (NOLOCK) ON s.Id = r.SolicitudAlojamientoId
+    FROM dbo.Reservas r
+    INNER JOIN dbo.SolicitudesAlojamiento s ON s.Id = r.SolicitudAlojamientoId
     WHERE s.Id = @Id AND s.EmpresaMandanteId = @EmpresaMandanteId AND s.CampamentoId = @CampamentoId
     ORDER BY r.Id;
 END
@@ -2701,25 +2457,20 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_listar_catalogo
     @EmpresaMandanteId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Catálogos para filtros y formulario de solicitud.
-    --======================================================
     SET NOCOUNT ON;
     SELECT a.Id, e.Nombre + ' - ' + a.Nombre AS Nombre, a.TurnoId, e.UnidadNegocioId, e.Contrato
     FROM dbo.EmpresasMandanteAreasEmpresaContratista AS rel
-    INNER JOIN dbo.AreasEmpresa AS a WITH (NOLOCK) ON a.Id = rel.AreaEmpresaContratistaId
-    INNER JOIN dbo.Empresas AS e WITH (NOLOCK) ON e.Id = a.EmpresaId
+    INNER JOIN dbo.AreasEmpresa AS a ON a.Id = rel.AreaEmpresaContratistaId
+    INNER JOIN dbo.Empresas AS e ON e.Id = a.EmpresaId
     WHERE rel.EmpresaMandanteId = @EmpresaMandanteId
     ORDER BY Nombre;
 
     SELECT Valor1 AS Id, Descripcion AS Nombre
-    FROM dbo.Listas WITH (NOLOCK) WHERE IdTabla = 1 AND Tipo = 'Detalle'
+    FROM dbo.Listas WHERE IdTabla = 1 AND Tipo = 'Detalle'
     ORDER BY Orden, Descripcion;
 
     SELECT Id, Nombre, DiasTrabajados, DiasLibres, TipoTurno
-    FROM dbo.Turnos WITH (NOLOCK)
+    FROM dbo.Turnos
     WHERE EmpresaMandanteId = @EmpresaMandanteId
     ORDER BY Nombre;
 END
@@ -2737,10 +2488,10 @@ BEGIN
     --======================================================
     SET NOCOUNT ON;
     SELECT NULLIF(LTRIM(RTRIM(e.Email)), '') AS EmailEmpresa
-    FROM dbo.Empresas AS e WITH (NOLOCK)
+    FROM dbo.Empresas AS e
     WHERE e.Id = @EmpresaMandanteId;
     SELECT NULLIF(LTRIM(RTRIM(c.Email)), '') AS EmailCampamento
-    FROM dbo.Campamentos AS c WITH (NOLOCK)
+    FROM dbo.Campamentos AS c
     WHERE c.Id = @CampamentoId;
 END
 GO
@@ -2751,26 +2502,16 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_listar_organizacion
     @DivisionId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Áreas y solicitantes para el campamento.
-    --======================================================
     SET NOCOUNT ON;
     DECLARE @MineraId int;
-    SELECT @MineraId = MineraId 
-    FROM dbo.Empresas WITH (NOLOCK)
-    WHERE Id = @EmpresaMandanteId;
-    
+    SELECT @MineraId = MineraId FROM dbo.Empresas WHERE Id = @EmpresaMandanteId;
     IF @MineraId IS NULL
         THROW 51037, 'La empresa mandante no tiene una minera configurada.', 1;
-    
     IF @UnidadId <> 0 AND NOT EXISTS (
-        SELECT 1 FROM dbo.UnidadesNegocio WITH (NOLOCK) WHERE Id = @UnidadId AND MineraId = @MineraId)
+        SELECT 1 FROM dbo.UnidadesNegocio WHERE Id = @UnidadId AND MineraId = @MineraId)
         THROW 51038, 'La unidad de negocio no corresponde a la empresa de la sesión.', 1;
-    
     IF @DivisionId <> 0 AND NOT EXISTS (
-        SELECT 1 FROM dbo.Divisiones WITH (NOLOCK) WHERE Id = @DivisionId AND UnidadNegocioId = @UnidadId)
+        SELECT 1 FROM dbo.Divisiones WHERE Id = @DivisionId AND UnidadNegocioId = @UnidadId)
         THROW 51039, 'La división no corresponde a la unidad de negocio seleccionada.', 1;
 
     EXEC dbo.UNG_ObtieneUnidadesNegocio @Minera = @MineraId, @IsActive = NULL, @Nombre = NULL;
@@ -2838,8 +2579,8 @@ BEGIN
 
             DECLARE @UnidadGrupo int;
             SELECT @UnidadGrupo = e.UnidadNegocioId
-            FROM dbo.AreasEmpresa AS a WITH (NOLOCK)
-            INNER JOIN dbo.Empresas AS e WITH (NOLOCK) ON e.Id = a.EmpresaId
+            FROM dbo.AreasEmpresa AS a
+            INNER JOIN dbo.Empresas AS e ON e.Id = a.EmpresaId
             WHERE a.Id = @GrupoId;
 
             IF @UnidadGrupo > 0 AND ISNULL(@UnidadNegocioId, 0) <> @UnidadGrupo
@@ -2853,19 +2594,14 @@ BEGIN
         END
 
         IF @UnidadNegocioId IS NOT NULL AND NOT EXISTS (
-            SELECT 1 
-            FROM dbo.UnidadesNegocio u WITH (NOLOCK) 
-            INNER JOIN dbo.Empresas e WITH (NOLOCK) 
-                ON e.MineraId = u.MineraId
+            SELECT 1 FROM dbo.UnidadesNegocio u INNER JOIN dbo.Empresas e ON e.MineraId = u.MineraId
             WHERE u.Id = @UnidadNegocioId AND e.Id = @EmpresaMandanteId)
-            
             THROW 51038, 'La unidad de negocio no corresponde a la empresa de la sesión.', 1;
-        
         IF @DivisionId IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM dbo.Divisiones WITH (NOLOCK) WHERE Id = @DivisionId AND UnidadNegocioId = @UnidadNegocioId)
+            SELECT 1 FROM dbo.Divisiones WHERE Id = @DivisionId AND UnidadNegocioId = @UnidadNegocioId)
             THROW 51039, 'La división no corresponde a la unidad de negocio seleccionada.', 1;
         IF @DepartamentoId IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM dbo.Departamentos WITH (NOLOCK) WHERE Id = @DepartamentoId AND DivisionId = @DivisionId)
+            SELECT 1 FROM dbo.Departamentos WHERE Id = @DepartamentoId AND DivisionId = @DivisionId)
             THROW 51041, 'El departamento no corresponde a la división seleccionada.', 1;
 
         EXEC dbo.SOL_GuardaSolicitudAlojamiento
@@ -2906,11 +2642,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_anular
     @UsuarioId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Anula solicitud en estado permitido.
-    --======================================================
     SET NOCOUNT ON;
     UPDATE dbo.SolicitudesAlojamiento
     SET Estado = 'A', UsuarioActualizacionId = @UsuarioId, FechaActualizacion = GETDATE()
@@ -2920,23 +2651,18 @@ BEGIN
         THROW 51030, 'La solicitud no existe en el campamento de la sesión.', 1;
 END
 GO
-GO
 
+/* ----- Solicitud pasajeros — Solicitud/Persistence/002_sp_pasajeros_solicitud.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_listar_pasajeros
     @SolicitudId int,
     @EmpresaMandanteId int,
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Pasajeros vinculados a la solicitud.
-    --======================================================
     SET NOCOUNT ON;
 
     IF NOT EXISTS (
-        SELECT 1 FROM dbo.SolicitudesAlojamiento WITH (NOLOCK)
+        SELECT 1 FROM dbo.SolicitudesAlojamiento
         WHERE Id = @SolicitudId AND EmpresaMandanteId = @EmpresaMandanteId AND CampamentoId = @CampamentoId)
         THROW 51030, 'La solicitud no existe en el campamento de la sesión.', 1;
 
@@ -2955,8 +2681,8 @@ BEGIN
     --======================================================
     SET NOCOUNT ON;
     SELECT p.Id AS PasajeroSolicitudId, MIN(r.Id) AS NumeroReserva
-    FROM dbo.PasajerosSolicitudAlojamiento AS p WITH (NOLOCK)
-    LEFT JOIN dbo.Reservas AS r WITH (NOLOCK)
+    FROM dbo.PasajerosSolicitudAlojamiento AS p
+    LEFT JOIN dbo.Reservas AS r
         ON r.SolicitudAlojamientoId = p.SolicitudAlojamientoId AND r.PasajeroId = p.UsuarioPasajeroId
     WHERE p.SolicitudAlojamientoId = @SolicitudId
     GROUP BY p.Id;
@@ -2971,11 +2697,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_agregar_cupos
     @Cantidad int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Aumenta cupos de pasajeros en la solicitud.
-    --======================================================
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
@@ -3016,11 +2737,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_eliminar_pasajero
     @CampamentoId int
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Quita pasajero de la solicitud.
-    --======================================================
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     BEGIN TRY
@@ -3046,8 +2762,8 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Solicitud guardar pasajero — Solicitud/Persistence/003_sp_guardar_pasajero.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_guardar_pasajero
     @SolicitudId int,
     @PasajeroId int,
@@ -3060,11 +2776,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_guardar_pasajero
     @Ret int OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alta o edición de pasajero en detalle.
-    --======================================================
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
@@ -3118,8 +2829,8 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Solicitud habitaciones — Solicitud/Persistence/005_sp_habitaciones_solicitud.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_habitaciones_disponibles
     @SolicitudId int,
     @EmpresaMandanteId int,
@@ -3135,8 +2846,8 @@ BEGIN
     DECLARE @Grupo int, @Empresa int, @Desde datetime, @Hasta datetime;
     SELECT @Grupo = s.AreaEmpresaSolicitanteId, @Empresa = a.EmpresaId,
            @Desde = s.FechaCheckIn, @Hasta = s.FechaCheckOut
-    FROM dbo.SolicitudesAlojamiento s WITH (NOLOCK)
-    INNER JOIN dbo.AreasEmpresa a WITH (NOLOCK) ON a.Id = s.AreaEmpresaSolicitanteId
+    FROM dbo.SolicitudesAlojamiento s
+    INNER JOIN dbo.AreasEmpresa a ON a.Id = s.AreaEmpresaSolicitanteId
     WHERE s.Id = @SolicitudId AND s.EmpresaMandanteId = @EmpresaMandanteId AND s.CampamentoId = @CampamentoId;
     IF @Grupo IS NULL
         THROW 51030, 'La solicitud no existe en el campamento de la sesión.', 1;
@@ -3252,7 +2963,7 @@ BEGIN
             WHERE Id = @PasajeroId AND SolicitudAlojamientoId = @SolicitudId)
             THROW 51045, 'El pasajero no pertenece a la solicitud.', 1;
         IF NOT EXISTS (
-            SELECT 1 FROM dbo.PasajerosSolicitudAlojamiento WITH (NOLOCK)
+            SELECT 1 FROM dbo.PasajerosSolicitudAlojamiento
             WHERE Id = @PasajeroId AND SolicitudAlojamientoId = @SolicitudId AND HabitacionId IS NOT NULL)
             THROW 51058, 'El pasajero no tiene habitación asignada.', 1;
 
@@ -3270,8 +2981,8 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Solicitud generar reservas — Solicitud/Persistence/004_sp_generar_reservas.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_generar_reservas
     @SolicitudId int,
     @EmpresaMandanteId int,
@@ -3326,7 +3037,7 @@ BEGIN
         EXEC dbo.he_sp_solicitud_habitaciones_disponibles @SolicitudId, @EmpresaMandanteId, @CampamentoId;
         IF EXISTS (
             SELECT 1
-            FROM dbo.PasajerosSolicitudAlojamiento p WITH (NOLOCK)
+            FROM dbo.PasajerosSolicitudAlojamiento p
             LEFT JOIN @Disponibles d ON d.habitacionId = p.HabitacionId
             WHERE p.SolicitudAlojamientoId = @SolicitudId
             GROUP BY p.HabitacionId, d.habitacionId, d.cantidadCamasDisponibles
@@ -3339,10 +3050,10 @@ BEGIN
             r.FechaActualizacion = GETDATE(),
             r.UsuarioActualizacionId = @UsuarioId
         FROM dbo.Reservas AS r
-        INNER JOIN dbo.PasajerosSolicitudAlojamiento AS p WITH (NOLOCK) ON p.UsuarioPasajeroId = r.PasajeroId
-        INNER JOIN dbo.Campamentos AS camp WITH (NOLOCK) ON camp.Id = r.CampamentoId
-        INNER JOIN dbo.Empresas AS emprCamp WITH (NOLOCK) ON emprCamp.Id = camp.EmpresaMandanteId
-        INNER JOIN dbo.Empresas AS e WITH (NOLOCK) ON e.Id = @EmpresaMandanteId AND emprCamp.MineraId = e.MineraId
+        INNER JOIN dbo.PasajerosSolicitudAlojamiento AS p ON p.UsuarioPasajeroId = r.PasajeroId
+        INNER JOIN dbo.Campamentos AS camp ON camp.Id = r.CampamentoId
+        INNER JOIN dbo.Empresas AS emprCamp ON emprCamp.Id = camp.EmpresaMandanteId
+        INNER JOIN dbo.Empresas AS e ON e.Id = @EmpresaMandanteId AND emprCamp.MineraId = e.MineraId
         WHERE p.SolicitudAlojamientoId = @SolicitudId
           AND r.CheckOut IS NOT NULL
           AND r.Estado = 'A';
@@ -3365,9 +3076,7 @@ BEGIN
         EXEC dbo.RES_CreaReserva @solicitudId = @SolicitudId, @usuarioCreacionId = @UsuarioId,
             @ret = @PrimeraReservaId OUTPUT;
         IF ISNULL(@PrimeraReservaId, 0) <= 0 OR NOT EXISTS (
-            SELECT 1 FROM dbo.Reservas WITH (NOLOCK)
-            WHERE Id = @PrimeraReservaId 
-            AND SolicitudAlojamientoId = @SolicitudId)
+            SELECT 1 FROM dbo.Reservas WHERE Id = @PrimeraReservaId AND SolicitudAlojamientoId = @SolicitudId)
             THROW 51054, 'El procedimiento legado no devolvió una reserva válida.', 1;
         COMMIT TRANSACTION;
     END TRY
@@ -3377,8 +3086,8 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Solicitud importación período — Solicitud/Persistence/007_sp_solicitud_asegurar_periodo.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_asegurar_periodo
     @SolicitudId int,
     @EmpresaMandanteId int,
@@ -3386,18 +3095,13 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_asegurar_periodo
     @UsuarioId int = NULL
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Alinea fechas de solicitud para importación masiva.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @FechaCheckIn datetime, @FechaCheckOut datetime, @ConTurno bit, @TurnoId int;
 
     SELECT @FechaCheckIn = FechaCheckIn, @FechaCheckOut = FechaCheckOut,
            @ConTurno = ConSistemaTurno, @TurnoId = TurnoId
-    FROM dbo.SolicitudesAlojamiento WITH (NOLOCK)
+    FROM dbo.SolicitudesAlojamiento
     WHERE Id = @SolicitudId
       AND EmpresaMandanteId = @EmpresaMandanteId
       AND CampamentoId = @CampamentoId;
@@ -3424,8 +3128,12 @@ BEGIN
       AND FechaCheckOut IS NULL;
 END
 GO
-GO
 
+/* ----- Reserva finalizar checkout — Solicitud/Persistence/008_sp_reserva_finalizar_checkout.sql ----- */
+/*
+    Reservas con check-out operativo deben salir de Estado 'A' para que
+    SOL_GuardaPasajeroSolicitudAlojamientoMasivo no las trate como activas.
+*/
 CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_finalizar_checkout
     @ReservaId int = NULL,
     @EmpresaMandanteId int = NULL,
@@ -3433,11 +3141,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_reserva_finalizar_checkout
     @UsuarioId int = NULL
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Checkout y cierre de reserva tras importación u operación O.
-    --======================================================
     SET NOCOUNT ON;
 
     DECLARE @RutNorm varchar(25) = NULL;
@@ -3449,27 +3152,24 @@ BEGIN
         r.Estado = 'F',
         r.FechaActualizacion = GETDATE(),
         r.UsuarioActualizacionId = COALESCE(@UsuarioId, r.UsuarioActualizacionId)
-    FROM dbo.Reservas AS r WITH (NOLOCK)
-    INNER JOIN dbo.Campamentos AS camp WITH (NOLOCK)
-        ON camp.Id = r.CampamentoId
-    INNER JOIN dbo.Empresas AS emprCamp WITH (NOLOCK) 
-        ON emprCamp.Id = camp.EmpresaMandanteId
-    INNER JOIN dbo.Empresas AS emprSesion WITH (NOLOCK) 
-        ON emprSesion.Id = @EmpresaMandanteId
+    FROM dbo.Reservas AS r
+    INNER JOIN dbo.Campamentos AS camp ON camp.Id = r.CampamentoId
+    INNER JOIN dbo.Empresas AS emprCamp ON emprCamp.Id = camp.EmpresaMandanteId
+    INNER JOIN dbo.Empresas AS emprSesion ON emprSesion.Id = @EmpresaMandanteId
     WHERE r.CheckOut IS NOT NULL
       AND r.Estado = 'A'
       AND (@ReservaId IS NULL OR r.Id = @ReservaId)
       AND emprCamp.MineraId = emprSesion.MineraId
       AND (@RutNorm IS NULL OR EXISTS (
             SELECT 1
-            FROM dbo.Usuarios AS u WITH (NOLOCK)
+            FROM dbo.Usuarios AS u
             WHERE u.Id = r.PasajeroId
               AND REPLACE(REPLACE(REPLACE(UPPER(RTRIM(ISNULL(u.Rut, ''))), '.', ''), '-', ''), ' ', '') = @RutNorm
       ));
 END
 GO
-GO
 
+/* ----- Solicitud carga masiva — Solicitud/Persistence/006_sp_cargar_pasajero.sql ----- */
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_cargar_pasajero
     @SolicitudId int,
     @EmpresaMandanteId int,
@@ -3484,23 +3184,19 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_cargar_pasajero
     @Mensaje varchar(1000) OUTPUT
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Carga masiva de pasajeros (SOL_GuardaPasajero masivo).
-    --======================================================
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
     DECLARE @Estado nvarchar(450);
     SELECT @Estado = Estado
-    FROM dbo.SolicitudesAlojamiento WITH (NOLOCK)
+    FROM dbo.SolicitudesAlojamiento
     WHERE Id = @SolicitudId AND EmpresaMandanteId = @EmpresaMandanteId AND CampamentoId = @CampamentoId;
     IF @Estado IS NULL
         THROW 51030, 'La solicitud no existe en el campamento de la sesión.', 1;
     IF @Estado IN ('R', 'A')
         THROW 51043, 'No se pueden modificar los pasajeros de una solicitud reservada o anulada.', 1;
 
+    /* Fuera de la transacción: si el masivo rechaza la fila, el cierre no debe revertirse con ROLLBACK. */
     EXEC dbo.he_sp_solicitud_asegurar_periodo
         @SolicitudId = @SolicitudId,
         @EmpresaMandanteId = @EmpresaMandanteId,
@@ -3536,8 +3232,15 @@ BEGIN
     END CATCH
 END
 GO
-GO
 
+/* ----- Solicitud listado (parche; idempotente) — Solicitud/Persistence/009_sp_solicitud_buscar_listado.sql ----- */
+/*
+    Incremental QA — ejecutar después de 001_sp_solicitud.sql si ese archivo ya se aplicó
+    sin columnas técnicas en el listado, @MaxFilas, rango por defecto de 30 días ni TOP.
+
+    Agrupa: depuración Mid (columnas extra) + listados con período y TOP 5000.
+    Instalación en frío: basta con 001_sp_solicitud.sql (ya incluye este contenido).
+*/
 CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_buscar
     @EmpresaMandanteId int,
     @CampamentoId int,
@@ -3550,11 +3253,6 @@ CREATE OR ALTER PROCEDURE dbo.he_sp_solicitud_buscar
     @MaxFilas int = 5000
 AS
 BEGIN
-    --======================================================
-    --  author: Nestor Carvacho
-    --  date: 2026-11-20
-    --  description: Listado de solicitudes con rango 30 días y TOP @MaxFilas por defecto.
-    --======================================================
     SET NOCOUNT ON;
 
     IF @Desde IS NULL AND @Hasta IS NULL
@@ -3599,7 +3297,12 @@ BEGIN
     ORDER BY s.FechaSolicitud, s.Id;
 END
 GO
-GO
+
+/* ----- Menú habitación/baño — Navegacion/Persistence/002_menu_config_habitacion_bano.sql ----- */
+/*
+  Ítems de menú Configuración → Habitaciones y Baños (CU-HAB / SGH 1.5).
+  Ejecutar en HOTELDB. Asignar MenusPerfil a los perfiles que deban verlos.
+*/
 
 DECLARE @PadreConfig int;
 SELECT TOP (1) @PadreConfig = m.Id
@@ -3615,27 +3318,12 @@ IF @PadreConfig IS NULL
 DECLARE @Ahora datetime2 = SYSUTCDATETIME();
 DECLARE @Usuario int = 1;
 
-IF NOT EXISTS (SELECT 1
-               FROM dbo.Menus WITH (NOLOCK)
-               WHERE Link = N'/app/config/habitaciones'
-                      AND IsActive = 1)
-    BEGIN
-        DECLARE @IdHab AS INT = (SELECT ISNULL(MAX(Id), 0) + 1
-                                 FROM   dbo.Menus);
-        INSERT  INTO dbo.Menus (
-            Id,
-            Nombre,
-            Link,
-            PadreId,
-            Ubicacion,
-            Orden,
-            Icono,
-            IsActive,
-            FechaCreacion,
-            UsuarioCreacionId
-        )
-        VALUES (@IdHab, N'Habitaciones', N'/app/config/habitaciones', @PadreConfig, N'side', 7, NULL, 1, @Ahora, @Usuario);
-    END
+IF NOT EXISTS (SELECT 1 FROM dbo.Menus WHERE Link = N'/app/config/habitaciones' AND IsActive = 1)
+BEGIN
+    DECLARE @IdHab int = (SELECT ISNULL(MAX(Id), 0) + 1 FROM dbo.Menus);
+    INSERT INTO dbo.Menus (Id, Nombre, Link, PadreId, Ubicacion, Orden, Icono, IsActive, FechaCreacion, UsuarioCreacionId)
+    VALUES (@IdHab, N'Habitaciones', N'/app/config/habitaciones', @PadreConfig, N'side', 7, NULL, 1, @Ahora, @Usuario);
+END
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Menus WHERE Link = N'/app/config/banos' AND IsActive = 1)
 BEGIN
@@ -3644,44 +3332,43 @@ BEGIN
     VALUES (@IdBano, N'Baños', N'/app/config/banos', @PadreConfig, N'side', 8, NULL, 1, @Ahora, @Usuario);
 END
 
-DECLARE @MenuHab int = (SELECT TOP 1 Id FROM dbo.Menus WITH (NOLOCK) WHERE Link = N'/app/config/habitaciones' AND IsActive = 1);
-DECLARE @MenuBano int = (SELECT TOP 1 Id FROM dbo.Menus WITH (NOLOCK) WHERE Link = N'/app/config/banos' AND IsActive = 1);
+/* Ejemplo: perfil administración (Id = 1). Repetir para otros PerfilId según política. */
+DECLARE @MenuHab int = (SELECT TOP 1 Id FROM dbo.Menus WHERE Link = N'/app/config/habitaciones' AND IsActive = 1);
+DECLARE @MenuBano int = (SELECT TOP 1 Id FROM dbo.Menus WHERE Link = N'/app/config/banos' AND IsActive = 1);
 
 IF @MenuHab IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WITH (NOLOCK)
-    WHERE PerfilId = 1 AND MenuId = @MenuHab)
+   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = 1 AND MenuId = @MenuHab)
     INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
     VALUES (1, @MenuHab, @Ahora, @Usuario);
 
 IF @MenuBano IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WITH (NOLOCK) WHERE PerfilId = 1 AND MenuId = @MenuBano)
+   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = 1 AND MenuId = @MenuBano)
     INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
     VALUES (1, @MenuBano, @Ahora, @Usuario);
 GO
-GO
 
+/* ----- MenusPerfil habitación/baño — Navegacion/Persistence/003_menusperfil_habitacion_bano_por_perfil.sql ----- */
+/*
+  Asigna Configuración → Habitaciones y Baños a uno o más perfiles (MenusPerfil).
+  Requiere ítems creados por 002_menu_config_habitacion_bano.sql.
+  Ejemplo: perfil operativo 68.
+*/
 SET NOCOUNT ON;
+
 DECLARE @PerfilId int = 68;
 DECLARE @Ahora datetime2 = SYSUTCDATETIME();
 DECLARE @Usuario int = 1;
 
-DECLARE @MenuHab AS INT = (SELECT TOP 1 Id
-                           FROM   dbo.Menus WITH (NOLOCK)
-                           WHERE  Link = N'/app/config/habitaciones'
-                                  AND IsActive = 1);
-
-DECLARE @MenuBano AS INT = (SELECT TOP 1 Id
-                            FROM   dbo.Menus WITH (NOLOCK)
-                            WHERE  Link = N'/app/config/banos'
-                                   AND IsActive = 1);
+DECLARE @MenuHab int = (SELECT TOP 1 Id FROM dbo.Menus WITH (NOLOCK) WHERE Link = N'/app/config/habitaciones' AND IsActive = 1);
+DECLARE @MenuBano int = (SELECT TOP 1 Id FROM dbo.Menus WITH (NOLOCK) WHERE Link = N'/app/config/banos' AND IsActive = 1);
 
 IF @MenuHab IS NULL OR @MenuBano IS NULL
-
 BEGIN
     RAISERROR(N'Faltan menús Habitaciones/Baños. Ejecute primero 002_menu_config_habitacion_bano.sql.', 16, 1);
     RETURN;
 END
 
+/* Raíz nav de Configuración (padre de los ítems side) */
 DECLARE @PadreConfig int;
 SELECT TOP (1) @PadreConfig = p.Id
 FROM dbo.Menus AS p WITH (NOLOCK)
@@ -3704,55 +3391,33 @@ IF @PadreConfig IS NULL
     ORDER BY m.Id;
 
 IF @PadreConfig IS NOT NULL
-   AND NOT EXISTS (SELECT 1
-                   FROM   dbo.MenusPerfil WITH (NOLOCK)
-                   WHERE  PerfilId = @PerfilId
-                          AND MenuId = @PadreConfig)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
+   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = @PerfilId AND MenuId = @PadreConfig)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
     VALUES (@PerfilId, @PadreConfig, @Ahora, @Usuario);
 
-IF NOT EXISTS (SELECT 1
-               FROM   dbo.MenusPerfil WITH (NOLOCK)
-               WHERE  PerfilId = @PerfilId
-                      AND MenuId = @MenuHab)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
+IF NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = @PerfilId AND MenuId = @MenuHab)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
     VALUES (@PerfilId, @MenuHab, @Ahora, @Usuario);
 
-IF NOT EXISTS (SELECT 1
-               FROM   dbo.MenusPerfil WITH (NOLOCK)
-               WHERE  PerfilId = @PerfilId
-                      AND MenuId = @MenuBano)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
+IF NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = @PerfilId AND MenuId = @MenuBano)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
     VALUES (@PerfilId, @MenuBano, @Ahora, @Usuario);
 
-SELECT @PerfilId AS PerfilId,
-       @PadreConfig AS PadreConfigId,
-       @MenuHab AS MenuHabitacionesId,
-       @MenuBano AS MenuBanosId;
+SELECT @PerfilId AS PerfilId, @PadreConfig AS PadreConfigId, @MenuHab AS MenuHabitacionesId, @MenuBano AS MenuBanosId;
+GO
 
-DECLARE @PadreConfig AS INT;
+/* ----- Menú tipos de cama — Navegacion/Persistence/004_menu_config_tipos_cama.sql ----- */
+/*
+  Ítem de menú Configuración → Tipos de cama (CU-HAB-02).
+  Ejecutar en HOTELDB después de 002_menu_config_habitacion_bano.sql (mismo padre Config).
+*/
 
+DECLARE @PadreConfig int;
 SELECT TOP (1) @PadreConfig = m.Id
 FROM dbo.Menus AS m WITH (NOLOCK)
 WHERE m.IsActive = 1
-    AND m.Ubicacion = N'nav'
-    AND (m.Link LIKE N'%/config%'
-        OR m.Nombre LIKE N'%Configur%')
+  AND m.Ubicacion = N'nav'
+  AND (m.Link LIKE N'%/config%' OR m.Nombre LIKE N'%Configur%')
 ORDER BY m.Id;
 
 IF @PadreConfig IS NULL
@@ -3761,54 +3426,34 @@ IF @PadreConfig IS NULL
 DECLARE @Ahora datetime2 = SYSUTCDATETIME();
 DECLARE @Usuario int = 1;
 
-IF NOT EXISTS (SELECT 1
-               FROM   dbo.Menus WITH (NOLOCK)
-               WHERE  Link = N'/app/config/tiposcama'
-                      AND IsActive = 1)
-    BEGIN
-        DECLARE @IdTipo AS INT = (SELECT ISNULL(MAX(Id), 0) + 1
-                                  FROM   dbo.Menus);
-        INSERT  INTO dbo.Menus (
-            Id,
-            Nombre,
-            Link,
-            PadreId,
-            Ubicacion,
-            Orden,
-            Icono,
-            IsActive,
-            FechaCreacion,
-            UsuarioCreacionId
-        )
-        VALUES (@IdTipo, N'Tipos de cama', N'/app/config/tiposcama', @PadreConfig, N'side', 9, NULL, 1, @Ahora, @Usuario);
-    END
+IF NOT EXISTS (SELECT 1 FROM dbo.Menus WHERE Link = N'/app/config/tiposcama' AND IsActive = 1)
+BEGIN
+    DECLARE @IdTipo int = (SELECT ISNULL(MAX(Id), 0) + 1 FROM dbo.Menus);
+    INSERT INTO dbo.Menus (Id, Nombre, Link, PadreId, Ubicacion, Orden, Icono, IsActive, FechaCreacion, UsuarioCreacionId)
+    VALUES (@IdTipo, N'Tipos de cama', N'/app/config/tiposcama', @PadreConfig, N'side', 9, NULL, 1, @Ahora, @Usuario);
+END
 
 DECLARE @MenuTipo int = (SELECT TOP 1 Id FROM dbo.Menus WHERE Link = N'/app/config/tiposcama' AND IsActive = 1);
 
 IF @MenuTipo IS NOT NULL
-   AND NOT EXISTS (SELECT 1
-                   FROM   dbo.MenusPerfil WITH (NOLOCK)
-                   WHERE  PerfilId = 1
-                          AND MenuId = @MenuTipo)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
-    VALUES                       (1, @MenuTipo, @Ahora, @Usuario);
+   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = 1 AND MenuId = @MenuTipo)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
+    VALUES (1, @MenuTipo, @Ahora, @Usuario);
 GO
 
+/* ----- MenusPerfil tipos de cama — Navegacion/Persistence/005_menusperfil_tipos_cama_por_perfil.sql ----- */
+/*
+  Asigna Configuración → Tipos de cama a uno o más perfiles (MenusPerfil).
+  Requiere 004_menu_config_tipos_cama.sql (y conviene 002/003 si el perfil también usa habitaciones/baños).
+*/
 SET NOCOUNT ON;
 
 DECLARE @PerfilId int = 68;
 DECLARE @Ahora datetime2 = SYSUTCDATETIME();
 DECLARE @Usuario int = 1;
 
-DECLARE @MenuTipo AS INT = (SELECT TOP 1 Id
-                            FROM   dbo.Menus WITH (NOLOCK)
-                            WHERE  Link = N'/app/config/tiposcama'
-                                   AND IsActive = 1);
+DECLARE @MenuTipo int = (SELECT TOP 1 Id FROM dbo.Menus WITH (NOLOCK) WHERE Link = N'/app/config/tiposcama' AND IsActive = 1);
+
 IF @MenuTipo IS NULL
 BEGIN
     RAISERROR(N'Falta menú Tipos de cama. Ejecute primero 004_menu_config_tipos_cama.sql.', 16, 1);
@@ -3837,30 +3482,14 @@ IF @PadreConfig IS NULL
     ORDER BY m.Id;
 
 IF @PadreConfig IS NOT NULL
-   AND NOT EXISTS (SELECT 1
-                   FROM   dbo.MenusPerfil WITH (NOLOCK)
-                   WHERE  PerfilId = @PerfilId
-                          AND MenuId = @PadreConfig)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
-    VALUES                       (@PerfilId, @PadreConfig, @Ahora, @Usuario);
+   AND NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = @PerfilId AND MenuId = @PadreConfig)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
+    VALUES (@PerfilId, @PadreConfig, @Ahora, @Usuario);
 
-IF NOT EXISTS (SELECT 1
-               FROM   dbo.MenusPerfil WITH (NOLOCK)
-               WHERE  PerfilId = @PerfilId
-                      AND MenuId = @MenuTipo)
-    INSERT  INTO dbo.MenusPerfil (
-        PerfilId,
-        MenuId,
-        FechaCreacion,
-        UsuarioCreacionId
-    )
-    VALUES                       (@PerfilId, @MenuTipo, @Ahora, @Usuario);
+IF NOT EXISTS (SELECT 1 FROM dbo.MenusPerfil WHERE PerfilId = @PerfilId AND MenuId = @MenuTipo)
+    INSERT INTO dbo.MenusPerfil (PerfilId, MenuId, FechaCreacion, UsuarioCreacionId)
+    VALUES (@PerfilId, @MenuTipo, @Ahora, @Usuario);
 
 SELECT @PerfilId AS PerfilId, @PadreConfig AS PadreConfigId, @MenuTipo AS MenuTiposCamaId;
 GO
-GO
+
