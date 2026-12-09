@@ -1,0 +1,13 @@
+@page
+@model SGH.Web.Pages.NoEncontradoModel
+@{
+    ViewData["Title"] = "Página no encontrada";
+    Layout = "_LayoutMinimo";
+}
+
+<section class="estado">
+    <img src="~/img/estado/no-encontrado.svg" alt="" />
+    <h1>Página no encontrada</h1>
+    <p>Esa dirección no corresponde a una pantalla de Gestión Hotelera.</p>
+    <a class="boton-primario" asp-page="/Index">Volver al inicio</a>
+</section>

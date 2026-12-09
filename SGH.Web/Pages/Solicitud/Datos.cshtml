@@ -1,0 +1,11 @@
+@page
+@model SGH.Web.Pages.Solicitud.DatosModel
+@{
+    ViewData["Title"] = "Solicitud alojamiento";
+    ViewData["ModuloId"] = "solicitud";
+}
+<partial name="_ModuloPagina" />
+<partial name="_Listado" />
+@section Scripts {
+    <script type="module" src="~/js/escritorio.js" asp-append-version="true"></script>
+}

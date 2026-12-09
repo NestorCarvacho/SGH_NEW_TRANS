@@ -1,0 +1,44 @@
+@{
+    ViewData["ModuloId"] = "misCensos";
+}
+<section class="modulo modulo-anclado modulo-misCensos" data-id="misCensos" hidden>
+    <p class="modulo-estado" hidden></p>
+    <div class="censo-qr-vista">
+        <h2 class="censo-qr-vista-titulo">Mis Censos</h2>
+        <h3 class="censo-qr-vista-seccion">Censos pendientes de guardar</h3>
+        <div class="censo-qr-pendientes-acciones">
+            <button type="button" class="boton-secundario" data-accion="sincronizar-censo-qr" hidden>Sincronizar</button>
+        </div>
+        <ul class="censo-qr-lista" data-lista="pendientes"></ul>
+        <h3 class="censo-qr-vista-seccion">Censos Registrados</h3>
+        <div class="censo-qr-fecha">
+            <label for="fechaCensoMis">Fecha</label>
+            <input type="date" id="fechaCensoMis" name="fechaCenso" />
+        </div>
+        <ul class="censo-qr-lista" data-lista="registrados"></ul>
+        <button type="button" class="censo-qr-fab" data-accion="nuevo-censo-qr" title="Nuevo censo QR" aria-label="Nuevo censo QR">+</button>
+    </div>
+    <div class="modulo-barra">
+        <button type="button" class="censo-qr-btn-nuevo" data-accion="nuevo-censo-qr" title="Nuevo censo QR" aria-label="Nuevo censo QR">
+            <span class="censo-qr-btn-mas" aria-hidden="true">+</span>
+            <span class="censo-qr-btn-etiqueta">Nuevo censo</span>
+        </button>
+        <button type="button" class="boton-secundario" data-accion="actualizar" data-etiqueta="Actualizar">Actualizar</button>
+        <partial name="Modulos/_ExportarDesplegable" />
+        <button type="button" class="boton-secundario" data-accion="filtros">Filtros</button>
+    </div>
+    <partial name="_TablaModulo" />
+    <form class="formulario formulario-filtros-modulo" data-modulo="misCensos" hidden aria-hidden="true">
+        <h3 class="formulario-titulo">Criterios</h3>
+        <div class="formulario-grilla">
+            @{
+                ViewData["FiltroEtiquetaPeriodo"] = "Período (fecha censo)";
+            }
+            <partial name="Modulos/_FiltrosPeriodo" />
+        </div>
+        <div class="formulario-pie">
+            <button type="button" class="boton-secundario" data-accion="cerrar-panel">Cancelar</button>
+            <button type="submit" class="boton-primario">Aplicar</button>
+        </div>
+    </form>
+</section>

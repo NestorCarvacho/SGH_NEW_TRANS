@@ -1,0 +1,11 @@
+@page
+@model SGH.Web.Pages.Reserva.DatosModel
+@{
+    ViewData["Title"] = "Reserva";
+    ViewData["ModuloId"] = "reserva";
+}
+<partial name="_ModuloPagina" />
+<partial name="_Listado" />
+@section Scripts {
+    <script type="module" src="~/js/escritorio.js" asp-append-version="true"></script>
+}

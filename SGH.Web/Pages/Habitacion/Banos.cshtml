@@ -1,0 +1,11 @@
+@page
+@model SGH.Web.Pages.Habitacion.BanosModel
+@{
+    ViewData["Title"] = "Baños";
+    ViewData["ModuloId"] = "banos";
+}
+<partial name="_ModuloPagina" />
+<partial name="_ListadoBanos" />
+@section Scripts {
+    <script type="module" src="~/js/escritorio.js" asp-append-version="true"></script>
+}

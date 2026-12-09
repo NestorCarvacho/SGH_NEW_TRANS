@@ -1,0 +1,13 @@
+@page
+@model SGH.Web.Pages.AccesoDenegadoModel
+@{
+    ViewData["Title"] = "Acceso denegado";
+    Layout = "_LayoutMinimo";
+}
+
+<section class="estado">
+    <img src="~/img/estado/acceso-denegado.svg" alt="" />
+    <h1>Acceso denegado</h1>
+    <p>Tu perfil no puede abrir esta pantalla.</p>
+    <a class="boton-primario" asp-page="/Index">Volver al inicio</a>
+</section>

@@ -1,0 +1,15 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Inicio";
+}
+
+<section class="bienvenida">
+    <h1>Gestión Hotelera</h1>
+    <p>Use el menú para abrir los módulos en solapas.</p>
+</section>
+<partial name="Modulos/_PlantillasEscritorio" />
+
+@section Scripts {
+    <script type="module" src="~/js/escritorio.js" asp-append-version="true"></script>
+}
