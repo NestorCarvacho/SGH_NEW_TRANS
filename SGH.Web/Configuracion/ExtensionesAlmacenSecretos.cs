@@ -20,11 +20,7 @@ public static class ExtensionesAlmacenSecretos
                 "Configure ConnectionStrings:Hoteldb en SGH.Web/appsettings.json con el servidor real de HOTELDB " +
                 $"antes de publicar (o {CatalogoSecretos.VariableEntornoCadenaHoteldb} en el servidor).";
 
-            if (entorno.IsProduction() || entorno.IsStaging())
-                throw new InvalidOperationException(mensaje);
-
-            app.Logger.LogWarning(mensaje);
-            return;
+            throw new InvalidOperationException(mensaje);
         }
 
         app.Logger.LogInformation(

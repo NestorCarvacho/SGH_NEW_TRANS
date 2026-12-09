@@ -50,6 +50,33 @@ Luego ejecutar de nuevo desde el bloque **Menú** hasta el final (o el archivo c
 1. Revisar que el perfil operativo tenga ítems en `MenusPerfil` (los inserts de ejemplo usan `PerfilId = 1` y `68` en los scripts de navegación; ajustar si QA usa otros perfiles).
 2. Publicar la aplicación desde **SGH_NEW_TRANS** apuntando a la misma HOTELDB.
 
+## Conexión `SGH.Web` → HOTELDB QA
+
+La app carga **solo** `SGH.Web/appsettings.json` (no `appsettings.Development.json`). La cadena va en:
+
+`ConnectionStrings:Hoteldb`
+
+Ejemplo (sustituir usuario/clave reales; mismo servidor que usás en SSMS):
+
+```json
+"Hoteldb": "Server=CLAWSDB004-QA;Database=HOTELDB;User Id=TU_USUARIO_SQL;Password=TU_CLAVE;TrustServerCertificate=True;Encrypt=True;Application Name=SGH.Web"
+```
+
+Si la instancia no es la predeterminada: `Server=CLAWSDB004-QA\\NOMBRE_INSTANCIA`. Si el puerto no es el predeterminado: `Server=CLAWSDB004-QA,1433`.
+
+Al arrancar debe verse en log: `Cadena HOTELDB cargada — DataSource=CLAWSDB004-QA;InitialCatalog=HOTELDB`.
+
+### Error 40 — «No se pudo abrir una conexión con SQL Server»
+
+| Causa habitual | Qué hacer |
+|----------------|-----------|
+| Siguen los placeholders `SERVIDOR_QA`, `USUARIO`, `CLAVE` en `appsettings.json` | Reemplazar por valores reales; si quedan, la app **no arranca** con mensaje de configuración. |
+| El **PC donde corre SGH.Web** no llega al servidor (sin VPN/red corporativa) | Conectar VPN; probar en el **mismo equipo** `Test-NetConnection CLAWSDB004-QA -Port 1433` (PowerShell) o abrir SSMS con la misma cadena. |
+| Nombre de servidor distinto al de SSMS (instancia, coma-puerto, FQDN) | Copiar **exactamente** el valor de “Servidor” que funciona en SSMS al `Server=` de la cadena. |
+| Publicado en IIS/Azure sin cadena | Variable de entorno `ConnectionStrings__Hoteldb` con la misma cadena. |
+
+Si SSMS conecta desde tu PC pero la web no, pegá (sin contraseña) la línea de arranque `Cadena HOTELDB cargada` y el `Server=` que usás en SSMS.
+
 ## Regenerar el script único
 
 Desde la raíz del repo:
