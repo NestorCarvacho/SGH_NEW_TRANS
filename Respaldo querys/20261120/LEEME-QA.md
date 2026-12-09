@@ -27,6 +27,18 @@ Los `.sql` compartidos entre ambos repos (por ejemplo `001_sp_login.sql`, `001_s
 - `Docs/datos/migracion/he_sp_sinonimos_desde_sp_legacy.sql` (solo puente temporal)
 - Deploys `010_deploy_*` y `011_deploy_*` de NewRest_PORT (fuera de alcance QA transitorio)
 
+## Si falló en `he_sp_menu_obtener_por_perfil` (errores en `@CampamentoId` / `OR`)
+
+Versiones anteriores del script único no tenían `GO` tras `001_sp_menu.sql`, y SQL Server mezclaba el módulo **Censo** dentro del procedimiento de menú. Usar el script regenerado (con `GO` tras el menú) y:
+
+```sql
+-- Opcional: quitar el procedimiento mal creado antes de reintentar desde el lote de menú
+DROP PROCEDURE IF EXISTS dbo.he_sp_menu_obtener_por_perfil;
+GO
+```
+
+Luego ejecutar de nuevo desde el bloque **Menú** hasta el final (o el archivo completo: el login y DDL son idempotentes).
+
 ## Después del script
 
 1. Revisar que el perfil operativo tenga ítems en `MenusPerfil` (los inserts de ejemplo usan `PerfilId = 1` y `68` en los scripts de navegación; ajustar si QA usa otros perfiles).

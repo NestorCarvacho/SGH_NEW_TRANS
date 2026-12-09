@@ -401,6 +401,7 @@ INNER JOIN dbo.MenusPerfil mp ON mp.MenuId = m.Id
 WHERE mp.PerfilId = @PerfilId
   AND m.IsActive = 1
 ORDER BY m.Ubicacion, m.Orden, m.Nombre;
+GO
 
 /* ----- Censo — Censo/Persistence/001_sp_censo.sql ----- */
 /*

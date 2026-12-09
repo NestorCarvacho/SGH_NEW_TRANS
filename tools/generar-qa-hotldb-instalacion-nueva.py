@@ -61,6 +61,8 @@ def main() -> None:
         text = path.read_text(encoding="utf-8").strip()
         if not text:
             continue
+        if not text.endswith("GO"):
+            text = text + "\nGO"
         chunks.append(f"/* ----- {label} — {rel} ----- */\n")
         chunks.append(text + "\n\n")
 
