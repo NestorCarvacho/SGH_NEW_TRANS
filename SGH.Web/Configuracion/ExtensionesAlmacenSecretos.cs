@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using SGH.Application.Configuracion;
 
 namespace SGH.Web.Configuracion;
@@ -14,24 +15,42 @@ public static class ExtensionesAlmacenSecretos
         if (entorno.IsEnvironment("Testing"))
             return;
 
+        app.Logger.LogInformation(
+            "Ambiente ASP.NET Core: {Ambiente} (archivo esperado: appsettings.{Ambiente}.json)",
+            entorno.EnvironmentName,
+            entorno.EnvironmentName);
+
         var cadena = app.Configuration.GetConnectionString("Hoteldb");
         if (string.IsNullOrWhiteSpace(cadena))
         {
             var mensaje =
-                "Falta ConnectionStrings:Hoteldb. Configúrela en appsettings.json o " +
-                $"appsettings.{entorno.EnvironmentName}.json del sitio publicado " +
-                $"(o {CatalogoSecretos.VariableEntornoCadenaHoteldb}).";
+                $"Falta ConnectionStrings:Hoteldb para ambiente '{entorno.EnvironmentName}'. " +
+                $"Edite appsettings.{entorno.EnvironmentName}.json en el sitio (copie desde appsettings.{entorno.EnvironmentName}.example.json) " +
+                $"o defina {CatalogoSecretos.VariableEntornoCadenaHoteldb}.";
 
             if (entorno.IsProduction() || entorno.IsStaging())
                 throw new InvalidOperationException(mensaje);
 
             app.Logger.LogWarning(mensaje);
+            return;
         }
-        else
+
+        var resumen = ResumirCadenaConexion(cadena);
+        app.Logger.LogInformation(
+            "Cadena HOTELDB cargada — {Resumen}",
+            EnmascaramientoSecretos.EnmascararCadenaConexion(resumen));
+    }
+
+    private static string ResumirCadenaConexion(string cadena)
+    {
+        try
         {
-            app.Logger.LogInformation(
-                "Cadena HOTELDB cargada ({Cadena})",
-                EnmascaramientoSecretos.EnmascararCadenaConexion(cadena));
+            var builder = new SqlConnectionStringBuilder(cadena);
+            return $"DataSource={builder.DataSource};InitialCatalog={builder.InitialCatalog};IntegratedSecurity={builder.IntegratedSecurity}";
+        }
+        catch
+        {
+            return cadena;
         }
     }
 }
