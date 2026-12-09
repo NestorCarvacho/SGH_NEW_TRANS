@@ -4,6 +4,12 @@
 
 **`QA_HOTELDB_instalacion_nueva.sql`** (copia equivalente: `EJecucionScript.sql`)
 
+Si los procedimientos **no quedan creados** o SSMS muestra *Incorrect syntax near 'OR'* en cada lote, usar en su lugar:
+
+**`QA_HOTELDB_instalacion_nueva_compat.sql`** (sustituye `CREATE OR ALTER` por `DROP` + `CREATE`, SQL Server 2012+).
+
+Comprobar carga: **`QA_verificar_procedimientos.sql`** (`faltan` debe ser **0**).
+
 - Base: **HOTELDB** de QA, partiendo de la base legado existente.
 - Herramienta: **SSMS** o **sqlcmd** (el script usa `GO` en línea sola).
 - Condición: **ningún** script de este release aplicado previamente en QA.
