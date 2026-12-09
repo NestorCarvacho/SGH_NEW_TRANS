@@ -58,9 +58,13 @@ La app carga **solo** `SGH.Web/appsettings.json` (no `appsettings.Development.js
 
 Ejemplo (sustituir usuario/clave reales; mismo servidor que usás en SSMS):
 
+En `appsettings.json` (sin commitear la clave; el repo no debe contener `Password=`):
+
 ```json
 "Hoteldb": "Server=CLAWSDB004-QA;Database=HOTELDB;User Id=TU_USUARIO_SQL;Password=TU_CLAVE;TrustServerCertificate=True;Encrypt=True;Application Name=SGH.Web"
 ```
+
+O dejar servidor/usuario en el archivo y definir en el equipo o IIS la variable **`ConnectionStrings__Hoteldb`** con la cadena completa (incluye `Password=`).
 
 Si la instancia no es la predeterminada: `Server=CLAWSDB004-QA\\NOMBRE_INSTANCIA`. Si el puerto no es el predeterminado: `Server=CLAWSDB004-QA,1433`.
 

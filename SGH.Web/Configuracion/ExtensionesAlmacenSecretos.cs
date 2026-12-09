@@ -11,14 +11,11 @@ public static class ExtensionesAlmacenSecretos
             return;
 
         var cadena = app.Configuration.GetConnectionString("Hoteldb");
-        if (string.IsNullOrWhiteSpace(cadena)
-            || cadena.Contains("SERVIDOR_QA", StringComparison.OrdinalIgnoreCase)
-            || cadena.Contains("USUARIO", StringComparison.OrdinalIgnoreCase)
-            || cadena.Contains("CLAVE", StringComparison.Ordinal))
+        if (!CadenaHoteldbLista(cadena))
         {
             var mensaje =
-                "Configure ConnectionStrings:Hoteldb en SGH.Web/appsettings.json con el servidor real de HOTELDB " +
-                $"antes de publicar (o {CatalogoSecretos.VariableEntornoCadenaHoteldb} en el servidor).";
+                "Configure ConnectionStrings:Hoteldb con servidor, base y autenticación (Trusted_Connection o Password/Pwd) " +
+                $"en appsettings.json local sin commitear la clave, o la variable {CatalogoSecretos.VariableEntornoCadenaHoteldb} con la cadena completa.";
 
             throw new InvalidOperationException(mensaje);
         }
@@ -48,5 +45,64 @@ public static class ExtensionesAlmacenSecretos
         }
 
         return $"DataSource={servidor ?? "?"};InitialCatalog={baseDatos ?? "?"}";
+    }
+
+    private static bool CadenaHoteldbLista(string? cadena)
+    {
+        if (string.IsNullOrWhiteSpace(cadena))
+            return false;
+
+        if (cadena.Contains("SERVIDOR_QA", StringComparison.OrdinalIgnoreCase)
+            || cadena.Contains("USUARIO", StringComparison.OrdinalIgnoreCase)
+            || cadena.Contains("USUARIO_SQL", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (UsaAutenticacionIntegrada(cadena))
+            return true;
+
+        return TienePasswordSqlConfigurado(cadena);
+    }
+
+    private static bool UsaAutenticacionIntegrada(string cadena)
+    {
+        foreach (var parte in cadena.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = parte.Split('=', 2);
+            if (kv.Length != 2)
+                continue;
+            var clave = kv[0].Trim();
+            var valor = kv[1].Trim();
+            if (clave.Equals("Trusted_Connection", StringComparison.OrdinalIgnoreCase)
+                && valor.Equals("True", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (clave.Equals("Integrated Security", StringComparison.OrdinalIgnoreCase)
+                && (valor.Equals("True", StringComparison.OrdinalIgnoreCase)
+                    || valor.Equals("SSPI", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TienePasswordSqlConfigurado(string cadena)
+    {
+        foreach (var parte in cadena.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = parte.Split('=', 2);
+            if (kv.Length != 2)
+                continue;
+            var clave = kv[0].Trim();
+            if (!clave.Equals("Password", StringComparison.OrdinalIgnoreCase)
+                && !clave.Equals("Pwd", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var valor = kv[1].Trim();
+            if (string.IsNullOrEmpty(valor) || valor.Equals("CLAVE", StringComparison.Ordinal))
+                return false;
+
+            return true;
+        }
+
+        return false;
     }
 }
