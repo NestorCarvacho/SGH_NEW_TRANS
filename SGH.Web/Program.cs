@@ -16,6 +16,7 @@ using SGH.Web.Configuracion;
 using SGH.Web.Transversal;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.UsarSoloAppsettingsPrincipal();
 
 builder.Services.AddInfraestructura(builder.Configuration);
 builder.Services.AddServiciosTransversalesWeb();

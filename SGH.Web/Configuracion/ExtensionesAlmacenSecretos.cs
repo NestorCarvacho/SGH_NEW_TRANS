@@ -1,32 +1,24 @@
-using Microsoft.Data.SqlClient;
 using SGH.Application.Configuracion;
 
 namespace SGH.Web.Configuracion;
 
 public static class ExtensionesAlmacenSecretos
 {
-    /// <summary>
-    /// Comprueba que HOTELDB esté configurada en <c>appsettings</c> (o variable estándar
-    /// <c>ConnectionStrings__Hoteldb</c>). No se cargan User Secrets ni <c>secrets.json</c>.
-    /// </summary>
     public static void ValidarSecretosObligatorios(this WebApplication app)
     {
         var entorno = app.Environment;
         if (entorno.IsEnvironment("Testing"))
             return;
 
-        app.Logger.LogInformation(
-            "Ambiente ASP.NET Core: {Ambiente} (archivo esperado: appsettings.{Ambiente}.json)",
-            entorno.EnvironmentName,
-            entorno.EnvironmentName);
-
         var cadena = app.Configuration.GetConnectionString("Hoteldb");
-        if (string.IsNullOrWhiteSpace(cadena))
+        if (string.IsNullOrWhiteSpace(cadena)
+            || cadena.Contains("SERVIDOR_QA", StringComparison.OrdinalIgnoreCase)
+            || cadena.Contains("USUARIO", StringComparison.OrdinalIgnoreCase)
+            || cadena.Contains("CLAVE", StringComparison.Ordinal))
         {
             var mensaje =
-                $"Falta ConnectionStrings:Hoteldb para ambiente '{entorno.EnvironmentName}'. " +
-                $"Edite appsettings.{entorno.EnvironmentName}.json en el sitio (copie desde appsettings.{entorno.EnvironmentName}.example.json) " +
-                $"o defina {CatalogoSecretos.VariableEntornoCadenaHoteldb}.";
+                "Configure ConnectionStrings:Hoteldb en SGH.Web/appsettings.json con el servidor real de HOTELDB " +
+                $"antes de publicar (o {CatalogoSecretos.VariableEntornoCadenaHoteldb} en el servidor).";
 
             if (entorno.IsProduction() || entorno.IsStaging())
                 throw new InvalidOperationException(mensaje);
@@ -35,22 +27,30 @@ public static class ExtensionesAlmacenSecretos
             return;
         }
 
-        var resumen = ResumirCadenaConexion(cadena);
         app.Logger.LogInformation(
             "Cadena HOTELDB cargada — {Resumen}",
-            EnmascaramientoSecretos.EnmascararCadenaConexion(resumen));
+            EnmascaramientoSecretos.EnmascararCadenaConexion(ResumirCadenaConexion(cadena)));
     }
 
     private static string ResumirCadenaConexion(string cadena)
     {
-        try
+        string? servidor = null;
+        string? baseDatos = null;
+        foreach (var parte in cadena.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
-            var builder = new SqlConnectionStringBuilder(cadena);
-            return $"DataSource={builder.DataSource};InitialCatalog={builder.InitialCatalog};IntegratedSecurity={builder.IntegratedSecurity}";
+            var kv = parte.Split('=', 2);
+            if (kv.Length != 2)
+                continue;
+            var clave = kv[0].Trim();
+            var valor = kv[1].Trim();
+            if (clave.Equals("Server", StringComparison.OrdinalIgnoreCase)
+                || clave.Equals("Data Source", StringComparison.OrdinalIgnoreCase))
+                servidor = valor;
+            if (clave.Equals("Database", StringComparison.OrdinalIgnoreCase)
+                || clave.Equals("Initial Catalog", StringComparison.OrdinalIgnoreCase))
+                baseDatos = valor;
         }
-        catch
-        {
-            return cadena;
-        }
+
+        return $"DataSource={servidor ?? "?"};InitialCatalog={baseDatos ?? "?"}";
     }
 }
