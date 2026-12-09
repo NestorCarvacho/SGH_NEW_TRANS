@@ -2,7 +2,7 @@ namespace SGH.Application.Configuracion;
 
 /// <summary>
 /// Claves de configuración y variables de entorno equivalentes (convención ASP.NET Core: <c>__</c>).
-/// Los valores nunca se versionan; usar User Secrets, <c>secrets.json</c> o variables de entorno.
+/// En producción preferir variables de entorno o <c>secrets.json</c>; en desarrollo también puede usarse <c>appsettings.json</c> (clave Hoteldb).
 /// </summary>
 public static class CatalogoSecretos
 {

@@ -36,6 +36,17 @@ Las reglas de negocio, la orquestación (Mid), la persistencia por SP y la prese
 ## Requisitos
 
 - [.NET SDK 10](https://dotnet.microsoft.com/download)
+- SQL Server con la base **HOTELDB** (desarrollo o entorno compartido)
+
+## Conexión a SQL Server
+
+La aplicación lee **`ConnectionStrings:Hoteldb`** al arrancar. Para compilar y ejecutar en local, edite `SGH.Web/appsettings.json` y ajuste la cadena (servidor, base, usuario y contraseña). Ejemplo con autenticación SQL:
+
+```
+Server=MI_SERVIDOR;Database=HOTELDB;User Id=app_sgh;Password=***;TrustServerCertificate=True
+```
+
+Si el `appsettings.json` del equipo ya trae la cadena correcta, no hace falta User Secrets ni `secrets.json`. Esos mecanismos siguen disponibles y **sobrescriben** el valor de `appsettings` si están definidos.
 
 ## Comandos
 

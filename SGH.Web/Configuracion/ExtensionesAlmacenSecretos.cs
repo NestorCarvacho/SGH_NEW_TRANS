@@ -49,7 +49,9 @@ public static class ExtensionesAlmacenSecretos
             }
 
             app.Logger.LogWarning(
-                "ConnectionStrings:Hoteldb no configurada. Defina secretos antes de operar con la base (ver Docs/prompt-proyecto/configuracion-secretos.md).");
+                "ConnectionStrings:Hoteldb no configurada. Defínala en appsettings.json, {ArchivoSecretos}, User Secrets o {VariableEntorno}.",
+                CatalogoSecretos.ArchivoSecretosLocal,
+                CatalogoSecretos.VariableEntornoCadenaHoteldb);
         }
         else
         {
