@@ -9,6 +9,7 @@
   Ejecutar en SSMS o sqlcmd contra la base HOTELDB de QA.
   Orden: NewRest_PORT Docs/datos/hoteldb-scripts-orden-ejecucion.md
 ================================================================================
+  VERSION: 2026-12-09-fix-GO-menu (línea ~404 debe terminar el menú con GO solo)
 */
 USE [HOTELDB];
 GO
