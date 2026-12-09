@@ -39,6 +39,14 @@ public sealed class VerificacionClaveUsuario : IVerificacionClaveUsuario
         }
 
         var usuario = await _consulta.ObtenerParaLoginAsync(rutNormalizado, loginInterno, cancellationToken);
+        if (usuario is null)
+        {
+            _logger.LogWarning(
+                "Login sin fila en he_sp_usuario_obtener_para_login (RUT normalizado {RutNormalizado}, loginInterno {LoginInterno}).",
+                rutNormalizado,
+                loginInterno);
+        }
+
         var rechazo = await RechazoDeClaveAsync(
             usuario,
             usuario is not null && _verificador.Coincide(contrasena, usuario.HashContrasena, usuario.Md5Retirado, usuario.HashContrasenaV2),
