@@ -39,6 +39,14 @@ export function crearSolicitud(d) {
             ? "campo-interruptor" : "campo";
         var texto = document.createElement("span");
         texto.textContent = etiqueta;
+        if (requerido) {
+            var obligatorio = document.createElement("abbr");
+            obligatorio.className = "campo-obligatorio";
+            obligatorio.title = "Obligatorio";
+            obligatorio.textContent = " *";
+            obligatorio.setAttribute("aria-label", "obligatorio");
+            texto.append(obligatorio);
+        }
         var input = document.createElement(tipo === "select" ? "select" : tipo === "textarea" ? "textarea" : "input");
         if (tipo === "select") input.className = "selector-buscable";
         if (input.tagName === "INPUT") input.type = tipo;
@@ -74,18 +82,18 @@ export function crearSolicitud(d) {
         var edicion = !!detalle;
         var numero = campo(form, "Número", "numero", "text", detalle ? detalle.id : "0");
         numero.readOnly = true;
-        var estado = campo(form, "Estado", "estado", "text", detalle ? (detalle.estadoNombre || detalle.estado) : "En ingreso");
-        estado.readOnly = true;
+        var fechaSolicitud = campo(form, "Fecha solicitud", "fechaSolicitud", "date", edicion ? fecha(detalle.fechaSolicitud) : "", true);
+        if (!edicion) fechaSolicitud.min = d.fechaActual();
         var grupo = campo(form, "Grupo empresa", "grupoId", "select", null, true);
         llenar(grupo, catalogo.grupos, detalle && detalle.areaEmpresaSolicitanteId);
         grupo.disabled = edicion;
         var solicitante = campo(form, "Solicitante", "solicitanteId", "select");
         llenar(solicitante, catalogo.solicitantes, detalle && detalle.usuarioSolicitanteId);
         solicitante.disabled = edicion;
-        var fechaSolicitud = campo(form, "Fecha solicitud", "fechaSolicitud", "date", edicion ? fecha(detalle.fechaSolicitud) : "", true);
-        if (!edicion) fechaSolicitud.min = d.fechaActual();
         var checkIn = campo(form, "Check-in", "fechaCheckIn", "date", edicion ? fecha(detalle.fechaCheckIn) : "");
         var checkOut = campo(form, "Check-out", "fechaCheckOut", "date", edicion ? fecha(detalle.fechaCheckOut) : "");
+        var estado = campo(form, "Estado", "estado", "text", detalle ? (detalle.estadoNombre || detalle.estado) : "En ingreso");
+        estado.readOnly = true;
         var conTurno = campo(form, "Sistema de turno", "conSistemaTurno", "checkbox", edicion && detalle.conSistemaTurno);
         var turno = campo(form, "Turno", "turnoId", "select", null, true);
         var rotacion = campo(form, "Turno rotación", "turnoRotacionId", "select");

@@ -2101,6 +2101,14 @@ html:not([data-tema="claro"]) .campo-interruptor input:checked {
   grid-column: 1 / -1;
 }
 
+.campo-obligatorio {
+  margin-left: 0.1rem;
+  color: var(--burgundy);
+  font-weight: 750;
+  text-decoration: none;
+  cursor: help;
+}
+
 .campo input,
 .campo select:not(.select2-hidden-accessible),
 .campo textarea {
