@@ -15,7 +15,8 @@ export function crearMovimientosReserva(dependencias) {
         if (fila.estadoNumero === "A" && fila.checkIn && !fila.checkOut) acciones.append(crearBotonMovimiento(fila.id, "O", "Check Out"));
         if (fila.estadoNumero === "A" && (fila.checkIn || fila.checkOut)) {
             var quitaCheckOut = !!fila.checkOut;
-            acciones.append(crearBotonAccion(fila.id, "reversar", "Anular", function (id) {
+            var etiquetaReversar = quitaCheckOut ? "Anular check-out" : "Anular check-in";
+            acciones.append(crearBotonAccion(fila.id, "reversar", etiquetaReversar, function (id) {
                 return dependencias.enviar("/Reserva/Mid/MidReservas.cs", { opcion: "reversar", reservaId: id });
             }, quitaCheckOut ? "Check-out anulado." : "Check-in anulado.",
                 quitaCheckOut
